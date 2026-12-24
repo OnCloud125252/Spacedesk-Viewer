@@ -1,0 +1,163 @@
+:root {
+  color-scheme: light dark;
+
+  --page: light-dark(oklch(0.965 0.006 200), oklch(0.185 0.012 215));
+  --surface: light-dark(oklch(1 0 0), oklch(0.235 0.014 215));
+  --field: light-dark(oklch(0.945 0.008 205), oklch(0.29 0.016 215));
+  --raised: light-dark(oklch(1 0 0), oklch(0.4 0.02 215));
+  --text: light-dark(oklch(0.24 0.02 220), oklch(0.95 0.006 210));
+  --muted: light-dark(oklch(0.47 0.02 220), oklch(0.74 0.015 215));
+  --hairline: light-dark(rgb(0 0 0 / 0.08), rgb(255 255 255 / 0.08));
+  --control-outline: light-dark(oklch(0.62 0.02 215), oklch(0.58 0.02 215));
+  --accent: light-dark(oklch(0.5 0.09 195), oklch(0.8 0.11 190));
+  --accent-hover: light-dark(oklch(0.45 0.085 195), oklch(0.85 0.1 190));
+  --accent-tint: light-dark(oklch(0.93 0.035 195), oklch(0.32 0.045 200));
+  --accent-tint-text: light-dark(oklch(0.38 0.075 195), oklch(0.87 0.08 190));
+  --on-accent: light-dark(oklch(1 0 0), oklch(0.22 0.04 200));
+  --danger: light-dark(oklch(0.5 0.17 25), oklch(0.77 0.13 25));
+  --card-shadow:
+    0 0 0 1px var(--hairline), 0 1px 2px rgb(0 0 0 / 0.04), 0 8px 24px -8px rgb(0 0 0 / 0.1);
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+
+  font:
+    400 0.875rem / 1.45 system-ui,
+    sans-serif;
+  color: var(--text);
+  background: var(--page);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* The type stays readable on a 4K display that the system does not scale. */
+@media (min-width: 2200px) and (min-height: 1200px) {
+  :root {
+    font-size: 125%;
+  }
+}
+
+@media (min-width: 3200px) and (min-height: 1700px) {
+  :root {
+    font-size: 162.5%;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+/* The extra :root wins over the display value of any single class. */
+:root [hidden] {
+  display: none;
+}
+
+body {
+  margin: 0;
+  overflow: hidden;
+  font-size: 0.875rem;
+  cursor: default;
+  user-select: none;
+}
+
+h1,
+h2,
+p,
+fieldset {
+  margin: 0;
+}
+
+h1,
+h2 {
+  text-wrap: balance;
+}
+
+p {
+  text-wrap: pretty;
+}
+
+button,
+input {
+  margin: 0;
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.button {
+  min-height: 2.5rem;
+  padding: 0 1rem;
+  border: 0;
+  border-radius: 0.625rem;
+  font-weight: 550;
+  background: var(--field);
+  transition-property: background-color, scale;
+  transition-duration: 150ms;
+  transition-timing-function: var(--ease-out);
+}
+
+.button:hover {
+  background: color-mix(in oklab, var(--field), var(--text) 7%);
+}
+
+.button:active {
+  scale: 0.96;
+}
+
+.button-primary {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+.button-primary:hover {
+  background: var(--accent-hover);
+}
+
+.text-input {
+  min-width: 0;
+  height: 2.5rem;
+  padding: 0 0.75rem;
+  border: 0;
+  border-radius: 0.625rem;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--control-outline);
+  user-select: text;
+  cursor: text;
+}
+
+.text-input::placeholder {
+  color: var(--muted);
+  opacity: 0.8;
+}
+
+.text-input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.text-input[aria-invalid="true"] {
+  box-shadow: inset 0 0 0 1px var(--danger);
+}
+
+.error {
+  color: var(--danger);
+}
+
+.error:empty {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0s;
+  }
+
+  .button:active {
+    scale: none;
+  }
+}
