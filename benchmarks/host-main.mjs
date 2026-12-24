@@ -1,5 +1,6 @@
 // Starts the built app of any checkout without taking the focus, and answers measurement requests.
 import { execFile } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
@@ -28,22 +29,32 @@ app.on('browser-window-created', (_event, window) => {
   });
 });
 
-async function readFootprint(pid) {
-  if (process.platform !== 'darwin') return 0;
-  const { stdout } = await run('footprint', ['-p', String(pid), '-f', 'bytes', '--noCategories']);
-  return Number(/Footprint:\s*(\d+)/.exec(stdout)?.[1] ?? 0);
+/** Memory that only this process holds, plus its share of common pages where the system knows it. */
+async function readFootprint({ pid, memory }) {
+  if (process.platform === 'darwin') {
+    const { stdout } = await run('footprint', ['-p', String(pid), '-f', 'bytes', '--noCategories']);
+    return Number(/Footprint:\s*(\d+)/.exec(stdout)?.[1] ?? 0);
+  }
+  if (process.platform === 'linux') {
+    const rollup = await readFile(`/proc/${pid}/smaps_rollup`, 'utf8');
+    return Number(/^Pss:\s*(\d+)/m.exec(rollup)?.[1] ?? 0) * 1024;
+  }
+  return (memory.privateBytes ?? 0) * 1024;
 }
 
 async function sample() {
   const metrics = app.getAppMetrics();
   const processes = await Promise.all(
-    metrics.map(async ({ pid, type, name, serviceName, cpu, memory }) => ({
-      type: serviceName ?? name ?? type,
-      cpuSeconds: cpu.cumulativeCPUUsage ?? 0,
-      wakeups: cpu.idleWakeupsPerSecond,
-      workingSet: memory.workingSetSize * 1024,
-      footprint: await readFootprint(pid).catch(() => 0),
-    })),
+    metrics.map(async (metric) => {
+      const { type, name, serviceName, cpu, memory } = metric;
+      return {
+        type: serviceName ?? name ?? type,
+        cpuSeconds: cpu.cumulativeCPUUsage ?? 0,
+        wakeups: cpu.idleWakeupsPerSecond,
+        workingSet: memory.workingSetSize * 1024,
+        footprint: await readFootprint(metric).catch(() => 0),
+      };
+    }),
   );
   return { time: Date.now(), processes, marks };
 }

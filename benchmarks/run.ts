@@ -31,7 +31,9 @@ class RunningApp {
   readonly loaded: Promise<void>;
   #lastId = 0;
 
-  constructor(checkout: string) {
+  /** `target` is a checkout, or `checkout#--switch;--switch` to compare command-line switches. */
+  constructor(target: string) {
+    const [checkout = '', switches = ''] = target.split('#');
     const profile = mkdtempSync(join(tmpdir(), 'viewer-benchmark-'));
     writeFileSync(
       join(profile, 'settings.json'),
@@ -40,7 +42,11 @@ class RunningApp {
     const electron = createRequire(join(checkout, 'package.json'))('electron') as unknown as string;
     this.#child = spawn(
       electron,
-      [join(import.meta.dirname, 'host-main.mjs'), `--user-data-dir=${profile}`],
+      [
+        join(import.meta.dirname, 'host-main.mjs'),
+        `--user-data-dir=${profile}`,
+        ...switches.split(';').filter(Boolean),
+      ],
       {
         env: {
           ...process.env,
@@ -134,6 +140,12 @@ async function runOnce(checkout: string): Promise<{ result: Result; details: unk
   result['start screen: processes'] = start.processes.length;
   result['start screen: CPU (%)'] = (await measureCpu(app)).percent;
 
+  if (process.env.BENCHMARK_ONLY === 'start') {
+    await app.quit();
+    driver.stop();
+    return { result, details };
+  }
+
   const identified = driver.identified();
   await app.ask('connect');
   await identified;
@@ -164,12 +176,18 @@ async function runOnce(checkout: string): Promise<{ result: Result; details: unk
   await play('retina video 60 fps', createVideo(RETINA), 60);
   await play('retina video maximum', createVideo(RETINA), 0);
 
-  await delay(1000);
+  // Chromium drops unused GPU resources after about 25 seconds.
+  await delay(30_000);
+  const stillMemory = await readMemory(app);
+  result['connected, still picture: memory (MB)'] = stillMemory.total;
+  details.stillMemory = stillMemory.byType;
   result['connected, still picture: CPU (%)'] = (await measureCpu(app)).percent;
   driver.play(video, 60);
   await app.ask('hide');
   await delay(1500);
   result['hidden window, 1080p video: CPU (%)'] = (await measureCpu(app)).percent;
+  const hiddenMemory = await readMemory(app);
+  result['hidden window: memory (MB)'] = hiddenMemory.total;
   await app.ask('restore');
   driver.pause();
 
@@ -187,7 +205,7 @@ const details: Record<string, unknown> = {};
 for (let round = 0; round < rounds; round++) {
   // The alternating order spreads the drift of the machine over all checkouts.
   for (const checkout of round % 2 === 0 ? checkouts : checkouts.toReversed()) {
-    const outcome = await runOnce(resolve(checkout));
+    const outcome = await runOnce(checkout.replace(/^[^#]*/, (path) => resolve(path)));
     results.get(checkout)?.push(outcome.result);
     details[checkout] = outcome.details;
   }
