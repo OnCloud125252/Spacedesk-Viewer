@@ -5,28 +5,35 @@ const INTRODUCTION_DURATION = 3000;
 const POINTER_DURATION = 2000;
 const LEAVE_DURATION = 400;
 const TOUCH_DURATION = 4000;
-const KEYBOARD_DURATION = 8000;
 
-/** Opens near the top edge and always closes itself, because it covers the remote screen. */
+/** Opens near the top edge and closes itself when unused, because it covers the remote screen. */
 export class Toolbar {
   readonly #container = requireElement('#session', HTMLElement);
   readonly #bar = requireElement('#toolbar', HTMLElement);
   readonly #handle = requireElement('#toolbar-handle', HTMLButtonElement);
   #closeTimer: number | undefined;
   #isPointerNear = false;
+  #isPointerOver = false;
 
   constructor() {
     this.#container.addEventListener('pointermove', (event) => this.#handlePointerMove(event));
     this.#container.addEventListener('pointerdown', (event) => this.#handlePointerDown(event));
     this.#handle.addEventListener('click', () => this.#open(TOUCH_DURATION));
-    this.#bar.addEventListener('focusin', (event) => {
-      if (event.target instanceof Element && event.target.matches(':focus-visible')) {
-        this.#open(KEYBOARD_DURATION);
-      }
+    // The toolbar can open under a pointer that rests, which causes no movement event.
+    this.#bar.addEventListener('pointerenter', (event) => {
+      this.#isPointerOver = event.pointerType !== 'touch';
     });
+    this.#bar.addEventListener('pointerleave', (event) => {
+      if (event.pointerType === 'touch') return;
+      this.#isPointerOver = false;
+      this.#closeAfter(POINTER_DURATION);
+    });
+    this.#bar.addEventListener('focusin', () => {
+      if (this.#hasKeyboardFocus) this.#open(POINTER_DURATION);
+    });
+    this.#bar.addEventListener('focusout', () => this.#closeAfter(POINTER_DURATION));
     this.#bar.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') this.close();
-      else this.#open(KEYBOARD_DURATION);
     });
   }
 
@@ -37,11 +44,17 @@ export class Toolbar {
   close(): void {
     window.clearTimeout(this.#closeTimer);
     this.#isPointerNear = false;
+    this.#isPointerOver = false;
     delete this.#bar.dataset.open;
     const { activeElement } = document;
     if (activeElement instanceof HTMLElement && this.#bar.contains(activeElement)) {
       activeElement.blur();
     }
+  }
+
+  // A mouse click also leaves the focus on a button, but that must not keep the toolbar open.
+  get #hasKeyboardFocus(): boolean {
+    return this.#bar.querySelector(':focus-visible') !== null;
   }
 
   #open(duration: number): void {
@@ -51,13 +64,16 @@ export class Toolbar {
 
   #closeAfter(duration: number): void {
     window.clearTimeout(this.#closeTimer);
-    this.#closeTimer = window.setTimeout(() => this.close(), duration);
+    this.#closeTimer = window.setTimeout(() => {
+      if (!this.#isPointerOver && !this.#hasKeyboardFocus) this.close();
+    }, duration);
   }
 
   #handlePointerMove(event: PointerEvent): void {
     // A pressed button means a drag on the remote screen, which must not open the toolbar.
     if (event.pointerType === 'touch' || event.buttons !== 0 || document.pointerLockElement) return;
-    const isNear = event.clientY <= REVEAL_ZONE_HEIGHT || this.#containsTarget(event);
+    this.#isPointerOver = this.#containsTarget(event);
+    const isNear = event.clientY <= REVEAL_ZONE_HEIGHT || this.#isPointerOver;
     if (isNear) this.#open(POINTER_DURATION);
     else if (this.#isPointerNear) this.#closeAfter(LEAVE_DURATION);
     this.#isPointerNear = isNear;

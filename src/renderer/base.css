@@ -15,8 +15,9 @@
   --accent-tint-text: oklch(0.87 0.08 190);
   --on-accent: oklch(0.22 0.04 200);
   --danger: oklch(0.77 0.13 25);
-  --card-shadow:
-    0 0 0 1px var(--hairline), 0 1px 2px rgb(0 0 0 / 0.04), 0 8px 24px -8px rgb(0 0 0 / 0.1);
+  --card-shadow: 0 0 0 1px var(--hairline), 0 8px 24px -8px rgb(0 0 0 / 0.4);
+  --short-transition: 150ms;
+  --long-transition: 200ms;
   --ease-out: cubic-bezier(0.2, 0, 0, 1);
 
   font:
@@ -95,7 +96,7 @@ input {
   font-weight: 550;
   background: var(--field);
   transition-property: background-color, scale;
-  transition-duration: 150ms;
+  transition-duration: var(--short-transition);
   transition-timing-function: var(--ease-out);
 }
 
@@ -151,10 +152,9 @@ input {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    transition-duration: 0s;
+  :root {
+    --short-transition: 0s;
+    --long-transition: 0s;
   }
 
   .button:active {

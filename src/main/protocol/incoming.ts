@@ -1,9 +1,7 @@
 import type { CursorBitmap, CursorPosition, Tile } from '../../shared/session-types.ts';
 import { JPEG_COMPRESSION, PACKET_TYPES } from './constants.ts';
+import { decodeCursorBitmap } from './cursor-bitmap.ts';
 import { type Packet, ProtocolError } from './packet-reader.ts';
-
-const COLOR_CURSOR = 2;
-const BYTES_PER_PIXEL = 4;
 
 export type ServerMessage =
   | { type: 'ping'; reply: Buffer }
@@ -11,11 +9,10 @@ export type ServerMessage =
   | { type: 'tile'; tile: Tile | null; isFragment: boolean }
   | { type: 'visibility'; visible: boolean }
   | { type: 'cursor-position'; position: CursorPosition }
-  /** `bitmap` is null for cursor formats that the viewer cannot show. */
-  | { type: 'cursor-bitmap'; bitmap: CursorBitmap | null }
+  | { type: 'cursor-bitmap'; bitmap: CursorBitmap }
   | { type: 'disconnect' };
 
-/** Returns `undefined` for packet types that the viewer does not use. */
+/** Returns `undefined` for packets that the viewer cannot use. */
 export function decodeServerPacket(packet: Packet): ServerMessage | undefined {
   const { type, header, payload } = packet;
   switch (type) {
@@ -38,8 +35,10 @@ export function decodeServerPacket(packet: Packet): ServerMessage | undefined {
           visible: header.readUInt32LE(16) !== 0,
         },
       };
-    case PACKET_TYPES.cursorBitmap:
-      return { type: 'cursor-bitmap', bitmap: decodeCursorBitmap(packet) };
+    case PACKET_TYPES.cursorBitmap: {
+      const bitmap = decodeCursorBitmap(packet);
+      return bitmap && { type: 'cursor-bitmap', bitmap };
+    }
     case PACKET_TYPES.disconnect:
       return { type: 'disconnect' };
     default:
@@ -68,38 +67,4 @@ function decodeTile({ header, payload }: Packet): Tile | null {
     );
   }
   return { screen, left, top, width: right - left, height: bottom - top, jpeg: payload };
-}
-
-function decodeCursorBitmap({ header, payload }: Packet): CursorBitmap | null {
-  const width = header.readInt32LE(8);
-  const height = header.readInt32LE(12);
-  const pitch = header.readInt32LE(16);
-  // The other formats invert the pixels below the cursor, which a plain bitmap cannot express.
-  if (header.readInt32LE(28) !== COLOR_CURSOR) return null;
-
-  const rowLength = width * BYTES_PER_PIXEL;
-  const isComplete =
-    width > 0 &&
-    height > 0 &&
-    pitch >= rowLength &&
-    payload.length >= pitch * (height - 1) + rowLength;
-  if (!isComplete) return null;
-
-  const rgba = new Uint8Array(rowLength * height);
-  for (let row = 0; row < height; row++) {
-    const source = payload.subarray(row * pitch, row * pitch + rowLength);
-    rgba.set(source, row * rowLength);
-  }
-  for (let offset = 0; offset < rgba.length; offset += BYTES_PER_PIXEL) {
-    const blue = rgba[offset] as number;
-    rgba[offset] = rgba[offset + 2] as number;
-    rgba[offset + 2] = blue;
-  }
-  return {
-    width,
-    height,
-    hotspotX: header.readInt32LE(20),
-    hotspotY: header.readInt32LE(24),
-    rgba,
-  };
 }

@@ -9,7 +9,7 @@
 .picture {
   position: absolute;
   overflow: hidden;
-  transition: opacity 200ms var(--ease-out);
+  transition: opacity var(--long-transition) var(--ease-out);
 }
 
 [data-state="reconnecting"] .picture,
@@ -58,7 +58,7 @@
   background: rgb(28 32 34 / 0.92);
   box-shadow: 0 0 0 1px rgb(255 255 255 / 0.1);
   transition-property: opacity, display;
-  transition-duration: 200ms;
+  transition-duration: var(--long-transition);
   transition-behavior: allow-discrete;
 }
 
@@ -98,7 +98,7 @@
   pointer-events: none;
   translate: -50% -0.5rem;
   transition-property: opacity, translate;
-  transition-duration: 150ms;
+  transition-duration: var(--short-transition);
   transition-timing-function: var(--ease-out);
 }
 
@@ -128,7 +128,7 @@
   font-weight: 550;
   background: transparent;
   transition-property: background-color, scale;
-  transition-duration: 150ms;
+  transition-duration: var(--short-transition);
   transition-timing-function: var(--ease-out);
 }
 
@@ -166,7 +166,7 @@
   stroke-linecap: round;
   stroke-linejoin: round;
   transition-property: opacity, scale, filter;
-  transition-duration: 200ms;
+  transition-duration: var(--long-transition);
   transition-timing-function: var(--ease-out);
 }
 

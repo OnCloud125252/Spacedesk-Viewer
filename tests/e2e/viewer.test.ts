@@ -1,5 +1,6 @@
 import { type ElectronApplication, expect, type Page, test } from '@playwright/test';
 import { DRIVER_PORT } from '../../src/main/protocol/constants.ts';
+import { fitToDriverLimits } from '../../src/main/requested-resolution.ts';
 import { MockDriver } from '../support/mock-driver.ts';
 import { connect, createProfile, launchViewer, readPixel } from './launch-viewer.ts';
 
@@ -76,12 +77,14 @@ test('shows the remote screen in the requested format and keeps the frames comin
 
 test('requests the physical size of the display by default', async () => {
   await connectToDriver();
-  const display = await application.evaluate(({ screen }) => screen.getPrimaryDisplay());
+  const { size, scaleFactor } = await application.evaluate(({ screen }) => {
+    const display = screen.getPrimaryDisplay();
+    return { size: display.size, scaleFactor: display.scaleFactor };
+  });
   const [identification] = driver.receivedOfType('identification');
-  const expectedRatio = display.size.width / display.size.height;
-  const { width, height } = identification?.resolution ?? { width: 0, height: 1 };
-  expect(width / height).toBeCloseTo(expectedRatio, 1);
-  expect(width).toBeGreaterThanOrEqual(Math.min(display.size.width, 4096));
+  expect(identification?.resolution).toEqual(
+    fitToDriverLimits({ width: size.width * scaleFactor, height: size.height * scaleFactor }),
+  );
 });
 
 test('disconnects cleanly and can connect again', async () => {
@@ -224,6 +227,46 @@ test('turns a touchpad tap into a click and a drag into movement', async () => {
   await touch('touchEnd');
   await expect.poll(flags).toContain(0x1);
   expect(driver.receivedOfType('touch')).toEqual([]);
+});
+
+test('connects again while connected and keeps the frames coming', async () => {
+  await connectToDriver();
+  await page.evaluate((host) => window.viewer.connect(host), HOST);
+  await expect.poll(() => driver.connectionCount).toBe(2);
+  await expectState('connected');
+  const framesBefore = driver.framesSent;
+  await expect.poll(() => driver.framesSent).toBeGreaterThan(framesBefore + 30);
+  expect(driver.receivedOfType('disconnect')).toHaveLength(1);
+});
+
+test('recovers from a crash of the page', async () => {
+  await connectToDriver();
+  await application.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0]?.webContents.forcefullyCrashRenderer(),
+  );
+  await expect.poll(() => driver.receivedOfType('disconnect').length).toBe(1);
+  await expect
+    .poll(
+      () =>
+        application.evaluate(({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows()[0]?.webContents.executeJavaScript(
+            "document.querySelector('[data-testid=start-screen]')?.hidden === false",
+          ),
+        ),
+      { timeout: 15_000 },
+    )
+    .toBe(true);
+});
+
+test('releases a held mouse button after a reconnect', async () => {
+  await connectToDriver();
+  await page.getByTestId('screen-canvas').click();
+  await expect.poll(isPointerLocked).toBe(true);
+  await page.mouse.down();
+  await expect.poll(() => driver.receivedOfType('mouse').at(-1)?.flags).toBe(0x2);
+  driver.dropConnections();
+  await expect.poll(() => driver.connectionCount, { timeout: 15_000 }).toBe(2);
+  await expect.poll(() => driver.receivedOfType('mouse').at(-1)?.flags).toBe(0x4);
 });
 
 test('reconnects after the connection drops and shows new frames', async () => {

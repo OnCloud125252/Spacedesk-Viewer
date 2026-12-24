@@ -1,7 +1,7 @@
 import type { InputEvent, MouseButton } from '../shared/session-types';
 import type { TouchMode } from '../shared/settings';
 import type { Point } from './contain-fit';
-import { PressedKeys } from './pressed-keys';
+import { type KeyChange, PressedKeys } from './pressed-keys';
 import { RemoteMouse } from './remote-mouse';
 import { isTouch, TouchController } from './touch-controller';
 import { toWindowsWheelDelta } from './wheel-delta';
@@ -23,7 +23,7 @@ export class InputController {
   readonly #options: InputControllerOptions;
   readonly #mouse: RemoteMouse;
   readonly #touch: TouchController;
-  readonly #pressedKeys = new PressedKeys(navigator.platform.startsWith('Mac'));
+  readonly #pressedKeys = new PressedKeys({ isMac: navigator.platform.startsWith('Mac') });
   #isEnabled = false;
 
   constructor(options: InputControllerOptions) {
@@ -77,7 +77,7 @@ export class InputController {
   #releaseEverything(): void {
     this.#touch.release();
     this.#mouse.release();
-    this.#sendKeyReleases(this.#pressedKeys.releaseAll());
+    this.#sendKeys(this.#pressedKeys.releaseAll());
   }
 
   #handleCaptureChange(): void {
@@ -111,19 +111,17 @@ export class InputController {
       this.#stop();
       return;
     }
-    if (this.#pressedKeys.press(event.code, event.repeat)) {
-      this.#options.send({ type: 'key', code: event.code, pressed: true });
-    }
+    this.#sendKeys(this.#pressedKeys.keyDown(event.code, event.repeat));
   }
 
   #handleKeyUp(event: KeyboardEvent): void {
     if (!this.isCaptured) return;
     event.preventDefault();
     event.stopPropagation();
-    this.#sendKeyReleases(this.#pressedKeys.release(event.code));
+    this.#sendKeys(this.#pressedKeys.keyUp(event.code));
   }
 
-  #sendKeyReleases(codes: string[]): void {
-    for (const code of codes) this.#options.send({ type: 'key', code, pressed: false });
+  #sendKeys(changes: KeyChange[]): void {
+    for (const change of changes) this.#options.send({ type: 'key', ...change });
   }
 }

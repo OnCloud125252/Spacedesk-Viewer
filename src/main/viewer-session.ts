@@ -10,6 +10,7 @@ import type {
   Tile,
 } from '../shared/session-types.ts';
 import type { FrameRate } from '../shared/settings.ts';
+import { PressedInput } from './pressed-input.ts';
 import { DRIVER_PORT, FRAGMENTS_PER_ACKNOWLEDGEMENT } from './protocol/constants.ts';
 import { encodeIdentification } from './protocol/identification.ts';
 import { decodeServerPacket, type ServerMessage } from './protocol/incoming.ts';
@@ -38,6 +39,8 @@ export interface SessionTimings {
   firstPacketTimeout: number;
   inactivityTimeout: number;
   reconnectDelays: readonly number[];
+  /** A connection that lasts this long resets the count of reconnect attempts. */
+  stableConnectionTime: number;
 }
 
 interface SessionEvents {
@@ -53,6 +56,7 @@ interface Connection {
   reader: PacketReader;
   /** True after the first valid packet. A TCP connection alone does not prove a driver. */
   isEstablished: boolean;
+  establishedTime: number;
   settledFragments: number;
 }
 
@@ -66,6 +70,7 @@ const DEFAULT_TIMINGS: SessionTimings = {
   firstPacketTimeout: 5_000,
   inactivityTimeout: 30_000,
   reconnectDelays: [1_000, 2_000, 4_000, 8_000, 15_000],
+  stableConnectionTime: 15_000,
 };
 
 const CLOSE_TIMEOUT = 1_000;
@@ -100,6 +105,7 @@ export class ViewerSession extends EventEmitter<SessionEvents> {
   #hasBeenConnected = false;
   #reconnectAttempt = 0;
   #screen: Size;
+  readonly #pressedInput = new PressedInput();
   // The renderer can still draw tiles of a lost connection after a reconnect.
   readonly #outstandingTiles: OutstandingTile[] = [];
 
@@ -127,6 +133,7 @@ export class ViewerSession extends EventEmitter<SessionEvents> {
     const connection = this.#releaseConnection();
     if (connection?.isEstablished) {
       const { socket } = connection;
+      this.#releasePressedInput(socket);
       // An immediate destroy can reset the connection before the driver reads the packet.
       socket.end(encodeDisconnect());
       socket.setTimeout(CLOSE_TIMEOUT, () => socket.destroy());
@@ -147,7 +154,14 @@ export class ViewerSession extends EventEmitter<SessionEvents> {
   sendInput(event: InputEvent): void {
     if (!this.#connection?.isEstablished) return;
     const packet = encodeInput(event, this.#screen);
-    if (packet) this.#connection.socket.write(packet);
+    if (packet && this.#pressedInput.apply(event)) this.#connection.socket.write(packet);
+  }
+
+  #releasePressedInput(socket: Socket): void {
+    for (const event of this.#pressedInput.takeReleases()) {
+      const packet = encodeInput(event, this.#screen);
+      if (packet) socket.write(packet);
+    }
   }
 
   #isActive(): boolean {
@@ -161,6 +175,7 @@ export class ViewerSession extends EventEmitter<SessionEvents> {
       socket,
       reader: new PacketReader(),
       isEstablished: false,
+      establishedTime: 0,
       settledFragments: 0,
     };
     this.#connection = connection;
@@ -223,18 +238,20 @@ export class ViewerSession extends EventEmitter<SessionEvents> {
         this.emit('cursor-position', message.position);
         break;
       case 'cursor-bitmap':
-        if (message.bitmap) this.emit('cursor-bitmap', message.bitmap);
+        this.emit('cursor-bitmap', message.bitmap);
         break;
     }
   }
 
   #establish(connection: Connection): void {
     connection.isEstablished = true;
+    connection.establishedTime = performance.now();
     this.#hasBeenConnected = true;
-    this.#reconnectAttempt = 0;
     this.#setDeadline(this.#timings.inactivityTimeout, () =>
       this.#handleConnectionLoss(connection, 'timeout'),
     );
+    // The releases that the renderer sent during the connection loss did not reach the driver.
+    this.#releasePressedInput(connection.socket);
     this.emit('status', { state: 'connected', host: this.#host });
   }
 
@@ -266,7 +283,12 @@ export class ViewerSession extends EventEmitter<SessionEvents> {
       this.#fail(reason);
       return;
     }
-    const { reconnectDelays } = this.#timings;
+    const { reconnectDelays, stableConnectionTime } = this.#timings;
+    // Without this condition, a driver that closes each new connection would cause endless retries.
+    const isStable =
+      connection.isEstablished &&
+      performance.now() - connection.establishedTime >= stableConnectionTime;
+    if (isStable) this.#reconnectAttempt = 0;
     const delay = reconnectDelays[this.#reconnectAttempt];
     if (!this.#options.autoReconnect || delay === undefined) {
       this.#fail('connection-lost');

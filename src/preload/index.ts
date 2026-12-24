@@ -1,11 +1,9 @@
 import { contextBridge, type IpcRendererEvent, ipcRenderer } from 'electron';
-import { IPC_CHANNELS, type Unsubscribe, type ViewerApi } from '../shared/viewer-api';
+import { IPC_CHANNELS, type ViewerApi } from '../shared/viewer-api';
 
-function subscribe<Value>(channel: string, listener: (value: Value) => void): Unsubscribe {
+function subscribe<Value>(channel: string, listener: (value: Value) => void): void {
   // The Electron event object must stay here: it would give the page access to ipcRenderer.
-  const handler = (_event: IpcRendererEvent, value: Value) => listener(value);
-  ipcRenderer.on(channel, handler);
-  return () => ipcRenderer.off(channel, handler);
+  ipcRenderer.on(channel, (_event: IpcRendererEvent, value: Value) => listener(value));
 }
 
 const viewer: ViewerApi = {

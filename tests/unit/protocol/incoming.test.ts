@@ -91,18 +91,52 @@ describe('decodeServerPacket', () => {
     });
   });
 
+  const NOTHING = [0, 0, 0, 0];
+  const BLACK = [0, 0, 0, 255];
+  const WHITE = [255, 255, 255, 255];
+
   it.each([
-    ['monochrome', { 28: 1 }],
-    ['masked color', { 28: 4 }],
-    ['truncated', { 12: 3 }],
+    ['monochrome', 1, [0xff, 0xff, 0xff, 0], [0xff, 0xff, 0xfe, 0xff]],
+    ['masked color', 4, [0, 0, 1, 0], [0, 0, 0, 0xff]],
+  ])(
+    'approximates a %s cursor in black with a white outline',
+    (_name, format, inverting, empty) => {
+      // 4x3 pixels with a pitch of 20 bytes. Only the left pixel of the middle row inverts.
+      const padding = [0xee, 0xee, 0xee, 0xee];
+      const emptyRow = [...empty, ...empty, ...empty, ...empty, ...padding];
+      const middleRow = [...inverting, ...empty, ...empty, ...empty, ...padding];
+      const pixels = Buffer.from([...emptyRow, ...middleRow, ...emptyRow]);
+      const packet = createServerPacket(
+        5,
+        { 8: 4, 12: 3, 16: 20, 20: 1, 24: 2, 28: format },
+        pixels,
+      );
+      const outlineRow = [...WHITE, ...WHITE, ...NOTHING, ...NOTHING];
+      expect(decode(packet)).toEqual({
+        type: 'cursor-bitmap',
+        bitmap: {
+          width: 4,
+          height: 3,
+          hotspotX: 1,
+          hotspotY: 2,
+          rgba: new Uint8Array([
+            ...outlineRow,
+            ...[...BLACK, ...WHITE, ...NOTHING, ...NOTHING],
+            ...outlineRow,
+          ]),
+        },
+      });
+    },
+  );
+
+  it.each([
+    ['an unknown format', { 28: 3 }],
+    ['missing rows', { 12: 3 }],
     ['too narrow a pitch', { 16: 3 }],
     ['a negative size', { 8: -1 }],
-  ])('returns no bitmap for a cursor with %s', (_name, change) => {
+  ])('ignores a cursor with %s', (_name, change) => {
     const fields = { 8: 1, 12: 2, 16: 4, 28: 2, ...change };
-    expect(decode(createServerPacket(5, fields, Buffer.alloc(8)))).toEqual({
-      type: 'cursor-bitmap',
-      bitmap: null,
-    });
+    expect(decode(createServerPacket(5, fields, Buffer.alloc(8)))).toBeUndefined();
   });
 
   it('decodes a disconnect', () => {

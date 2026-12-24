@@ -41,7 +41,10 @@ export class ScreenView {
       acknowledge: options.onTileDone,
       reportError: (error) => console.warn('A tile could not be drawn', error),
     });
-    new ResizeObserver(() => this.#updateLayout()).observe(this.#container);
+    // Physical pixels also change when the window moves to a display with another scale factor.
+    new ResizeObserver(() => this.#updateLayout()).observe(this.#container, {
+      box: 'device-pixel-content-box',
+    });
   }
 
   get hasPicture(): boolean {

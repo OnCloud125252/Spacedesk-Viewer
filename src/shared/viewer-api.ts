@@ -23,8 +23,6 @@ export const IPC_CHANNELS = {
   fullscreen: 'window:fullscreen',
 } as const;
 
-export type Unsubscribe = () => void;
-
 export interface ViewerApi {
   getSettings(): Promise<ViewerSettings>;
   /** Resolves with the normalized settings that were stored. */
@@ -36,12 +34,12 @@ export interface ViewerApi {
   tileDrawn(): void;
   sendInput(event: InputEvent): void;
   toggleFullscreen(): void;
-  onStatus(listener: (status: ConnectionStatus) => void): Unsubscribe;
-  onTile(listener: (tile: Tile) => void): Unsubscribe;
-  onScreenVisible(listener: (visible: boolean) => void): Unsubscribe;
-  onCursorPosition(listener: (position: CursorPosition) => void): Unsubscribe;
-  onCursorBitmap(listener: (bitmap: CursorBitmap) => void): Unsubscribe;
-  onFullscreen(listener: (fullscreen: boolean) => void): Unsubscribe;
+  onStatus(listener: (status: ConnectionStatus) => void): void;
+  onTile(listener: (tile: Tile) => void): void;
+  onScreenVisible(listener: (visible: boolean) => void): void;
+  onCursorPosition(listener: (position: CursorPosition) => void): void;
+  onCursorBitmap(listener: (bitmap: CursorBitmap) => void): void;
+  onFullscreen(listener: (fullscreen: boolean) => void): void;
 }
 
 declare global {

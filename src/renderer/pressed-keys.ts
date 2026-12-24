@@ -1,40 +1,67 @@
 const MODIFIER_CODE = /^(Shift|Control|Alt|Meta)(Left|Right)$/;
 const META_CODE = /^Meta(Left|Right)$/;
 
-/** Remembers which keys are down on the remote PC, so that each one is released again. */
+export interface KeyChange {
+  code: string;
+  pressed: boolean;
+}
+
+function fullStroke(code: string): KeyChange[] {
+  return [
+    { code, pressed: true },
+    { code, pressed: false },
+  ];
+}
+
+function toReleases(codes: string[]): KeyChange[] {
+  return codes.map((code) => ({ code, pressed: false }));
+}
+
+/**
+ * Turns key events into the changes to send, and evens out what the systems report differently.
+ * It remembers which keys are down on the remote PC, so that each one is released again.
+ */
 export class PressedKeys {
   readonly #codes = new Set<string>();
-  readonly #losesKeyUpDuringMeta: boolean;
+  readonly #isMac: boolean;
 
-  /** macOS does not report the release of other keys while Meta is held. */
-  constructor(losesKeyUpDuringMeta: boolean) {
-    this.#losesKeyUpDuringMeta = losesKeyUpDuringMeta;
+  constructor({ isMac }: { isMac: boolean }) {
+    this.#isMac = isMac;
   }
 
-  /** Returns whether the press must be sent. */
-  press(code: string, isRepeat: boolean): boolean {
-    if (code === '') return false;
+  keyDown(code: string, isRepeat: boolean): KeyChange[] {
+    if (code === '') return [];
+    if (this.#isMacCapsLock(code)) return fullStroke(code);
     // A repeat of an unknown key belongs to a press from before the capture started.
-    if (isRepeat && !this.#codes.has(code)) return false;
+    if (isRepeat && !this.#codes.has(code)) return [];
     this.#codes.add(code);
-    return true;
+    return [{ code, pressed: true }];
   }
 
-  /** Returns the codes to release, in order. */
-  release(code: string): string[] {
-    if (!this.#codes.has(code)) return [];
+  keyUp(code: string): KeyChange[] {
+    if (this.#isMacCapsLock(code)) return fullStroke(code);
+    if (!this.#codes.has(code)) {
+      // Windows reports only the release of Print Screen.
+      return code === 'PrintScreen' ? fullStroke(code) : [];
+    }
     const released = [code];
-    if (this.#losesKeyUpDuringMeta && META_CODE.test(code)) {
+    // macOS does not report the release of other keys while Meta is held.
+    if (this.#isMac && META_CODE.test(code)) {
       const stuckCodes = [...this.#codes].filter((pressed) => !MODIFIER_CODE.test(pressed));
       released.unshift(...stuckCodes);
     }
     for (const releasedCode of released) this.#codes.delete(releasedCode);
-    return released;
+    return toReleases(released);
   }
 
-  releaseAll(): string[] {
+  releaseAll(): KeyChange[] {
     const released = [...this.#codes];
     this.#codes.clear();
-    return released;
+    return toReleases(released);
+  }
+
+  // macOS reports the state of the lock: down when it turns on, up when it turns off.
+  #isMacCapsLock(code: string): boolean {
+    return this.#isMac && code === 'CapsLock';
   }
 }

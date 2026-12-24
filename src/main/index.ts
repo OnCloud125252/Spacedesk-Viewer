@@ -30,8 +30,10 @@ function createWindow(store: SettingsStore): void {
   sessionHost = host;
 
   window.once('ready-to-show', () => window.show());
-  window.on('enter-full-screen', () => window.webContents.send(IPC_CHANNELS.fullscreen, true));
-  window.on('leave-full-screen', () => window.webContents.send(IPC_CHANNELS.fullscreen, false));
+  const sendFullscreenState = () =>
+    window.webContents.send(IPC_CHANNELS.fullscreen, window.isFullScreen());
+  window.on('enter-full-screen', sendFullscreenState);
+  window.on('leave-full-screen', sendFullscreenState);
   window.on('close', () => host.disconnect());
   window.on('closed', () => {
     mainWindow = undefined;
@@ -41,6 +43,8 @@ function createWindow(store: SettingsStore): void {
   const { webContents } = window;
   webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   webContents.on('will-navigate', (event) => event.preventDefault());
+  // A page that reloads after a crash does not know the state of the window.
+  webContents.on('did-finish-load', sendFullscreenState);
   webContents.on('render-process-gone', () => {
     host.resetAfterRendererLoss();
     if (!window.isDestroyed()) webContents.reload();

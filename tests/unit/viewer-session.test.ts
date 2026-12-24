@@ -8,7 +8,7 @@ import {
   type SessionTimings,
   ViewerSession,
 } from '../../src/main/viewer-session.ts';
-import type { ConnectionStatus, Tile } from '../../src/shared/session-types.ts';
+import type { ConnectionStatus, InputEvent, Tile } from '../../src/shared/session-types.ts';
 import { MockDriver, type MockDriverOptions } from '../support/mock-driver.ts';
 import { createServerPacket, createTilePacket } from '../support/server-packets.ts';
 
@@ -24,6 +24,7 @@ const TIMINGS: SessionTimings = {
   firstPacketTimeout: 5_000,
   inactivityTimeout: 5_000,
   reconnectDelays: [5, 5, 5],
+  stableConnectionTime: 5_000,
 };
 
 const CONNECTING = { state: 'connecting', host: HOST };
@@ -312,19 +313,22 @@ describe('connected', () => {
     expect(statuses).toEqual([CONNECTING, CONNECTED]);
   });
 
-  it('emits color cursors only', async () => {
+  it('emits cursors of every format, and ignores a broken one', async () => {
     const driver = await startDriver({ silent: true });
     const { session } = createSession({ port: driver.port });
     const bitmaps: unknown[] = [];
     session.on('cursor-bitmap', (bitmap) => bitmaps.push(bitmap));
-    const createCursor = (flags: number) =>
-      createServerPacket(5, { 8: 1, 12: 1, 16: 4, 28: flags }, Buffer.from([1, 2, 3, 4]));
+    const createCursor = (flags: number, height = 1) =>
+      createServerPacket(5, { 8: 1, 12: height, 16: 4, 28: flags }, Buffer.from([1, 2, 3, 4]));
     driver.once('packet', () =>
-      driver.sendPacket(Buffer.concat([createCursor(1), createCursor(2), VISIBLE])),
+      driver.sendPacket(
+        Buffer.concat([createCursor(4), createCursor(2, 9), createCursor(2), VISIBLE]),
+      ),
     );
     session.connect();
     await once(session, 'screen-visible');
     expect(bitmaps).toEqual([
+      { width: 1, height: 1, hotspotX: 0, hotspotY: 0, rgba: new Uint8Array([0, 0, 0, 255]) },
       { width: 1, height: 1, hotspotX: 0, hotspotY: 0, rgba: new Uint8Array([3, 2, 1, 4]) },
     ]);
   });
@@ -340,7 +344,7 @@ describe('connected', () => {
     await waitFor(() => expect(tiles).toHaveLength(1));
     session.sendInput({ type: 'touch', phase: 'down', x: 10, y: 20 });
     session.sendInput({ type: 'key', code: 'Unknown', pressed: true });
-    session.sendInput({ type: 'key', code: 'Delete', pressed: false });
+    session.sendInput({ type: 'key', code: 'Delete', pressed: true });
     session.sendInput({ type: 'mouse-move', deltaX: -1, deltaY: 2 });
     await waitFor(() => expect(driver.received).toHaveLength(4));
     expect(driver.received.slice(1)).toEqual([
@@ -352,14 +356,14 @@ describe('connected', () => {
         flags: 3,
         timestamp: expect.any(Number),
       },
-      { type: 'keyboard', keyCode: 0xff, scanCode: 0x53, flags: 11 },
+      { type: 'keyboard', keyCode: 0xff, scanCode: 0x53, flags: 9 },
       { type: 'mouse', deltaX: -1, deltaY: 2, wheelDelta: 0, flags: 1 },
     ]);
   });
 });
 
 describe('reconnecting', () => {
-  it('reconnects after each loss and starts to count again', async () => {
+  it('reconnects after each loss and keeps counting while the connection is unstable', async () => {
     const driver = await startDriver();
     const { session, statuses, tiles } = createSession({ port: driver.port });
     session.connect();
@@ -373,10 +377,39 @@ describe('reconnecting', () => {
       CONNECTED,
       reconnecting(1),
       CONNECTED,
-      reconnecting(1),
+      reconnecting(2),
       CONNECTED,
     ]);
     expect(driver.connectionCount).toBe(3);
+  });
+
+  it('counts from the start after a stable connection', async () => {
+    const driver = await startDriver();
+    const { session, statuses, tiles } = createSession(
+      { port: driver.port },
+      { stableConnectionTime: 30 },
+    );
+    session.connect();
+    await waitFor(() => expect(tiles).toHaveLength(4));
+    driver.dropConnections();
+    await waitFor(() => expect(tiles).toHaveLength(8));
+    await sleep(50);
+    driver.dropConnections();
+    await waitFor(() => expect(tiles).toHaveLength(12));
+    expect(statuses.filter(({ state }) => state === 'reconnecting')).toEqual([
+      reconnecting(1),
+      reconnecting(1),
+    ]);
+  });
+
+  it('gives up on a driver that closes each connection after the first packet', async () => {
+    const driver = await startDriver({ silent: true });
+    const disconnect = createServerPacket(PACKET_TYPES.disconnect);
+    driver.on('packet', () => driver.sendPacket(Buffer.concat([VISIBLE, disconnect])));
+    const { session, statuses } = createSession({ port: driver.port });
+    session.connect();
+    await waitFor(() => expect(statuses.at(-1)).toEqual(failed('connection-lost')));
+    expect(driver.connectionCount).toBe(4);
   });
 
   it('gives up after the last attempt', async () => {
@@ -447,6 +480,71 @@ describe('reconnecting', () => {
     driver.dropConnections();
     await waitFor(() => expect(tiles).toHaveLength(8));
     expect(statuses.at(-1)).toEqual(CONNECTED);
+  });
+});
+
+describe('pressed input', () => {
+  const PRESSES: InputEvent[] = [
+    { type: 'mouse-button', button: 'right', pressed: true },
+    { type: 'key', code: 'KeyA', pressed: true },
+    { type: 'touch', phase: 'down', x: 1, y: 2 },
+    { type: 'touch', phase: 'move', x: 3, y: 4 },
+  ];
+  const RELEASES: InputEvent[] = [
+    { type: 'mouse-button', button: 'right', pressed: false },
+    { type: 'key', code: 'KeyA', pressed: false },
+    { type: 'touch', phase: 'up', x: 3, y: 4 },
+  ];
+  const RECEIVED_RELEASES = [
+    { type: 'touch', x: 3, y: 4, screen: SCREEN, flags: 5, timestamp: expect.any(Number) },
+    { type: 'keyboard', keyCode: 0xff, scanCode: 0x1e, flags: 10 },
+    { type: 'mouse', deltaX: 0, deltaY: 0, wheelDelta: 0, flags: 0x10 },
+  ];
+
+  async function startSession() {
+    const driver = await startDriver();
+    const { session, tiles } = createSession({ port: driver.port });
+    session.connect();
+    await waitFor(() => expect(tiles).toHaveLength(4));
+    await waitFor(() => expect(driver.receivedOfType('ping')).toHaveLength(1));
+    const sendAll = (events: InputEvent[]) => {
+      for (const event of events) session.sendInput(event);
+    };
+    /** Disconnects, and returns the last packets of the viewer. */
+    const finish = async () => {
+      session.disconnect();
+      await waitFor(() => expect(driver.receivedOfType('disconnect')).toHaveLength(1));
+      const start = driver.received.findLastIndex(({ type }) => type === 'identification') + 1;
+      return driver.received.slice(start).filter(({ type }) => type !== 'ping');
+    };
+    return { driver, session, tiles, sendAll, finish };
+  }
+
+  it('is released before the disconnect packet', async () => {
+    const { sendAll, finish } = await startSession();
+    sendAll(PRESSES);
+    const packets = await finish();
+    expect(packets.slice(PRESSES.length)).toEqual([...RECEIVED_RELEASES, { type: 'disconnect' }]);
+  });
+
+  it('is not released again after a normal release', async () => {
+    const { sendAll, finish } = await startSession();
+    sendAll([...PRESSES, ...RELEASES]);
+    const packets = await finish();
+    expect(packets).toHaveLength(PRESSES.length + RELEASES.length + 1);
+  });
+
+  it('is released exactly once after a reconnect', async () => {
+    const { driver, session, tiles, sendAll, finish } = await startSession();
+    sendAll(PRESSES);
+    await waitFor(() => expect(driver.receivedOfType('touch')).toHaveLength(2));
+    // These releases are lost, because there is no connection.
+    session.once('status', () => sendAll(RELEASES));
+    driver.dropConnections();
+    await waitFor(() => expect(tiles).toHaveLength(8));
+    // The renderer can also send its releases after the reconnect.
+    sendAll(RELEASES);
+    expect(await finish()).toEqual([...RECEIVED_RELEASES, { type: 'disconnect' }]);
   });
 });
 
