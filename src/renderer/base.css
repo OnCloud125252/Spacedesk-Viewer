@@ -1,20 +1,20 @@
 :root {
-  color-scheme: light dark;
+  color-scheme: dark;
 
-  --page: light-dark(oklch(0.965 0.006 200), oklch(0.185 0.012 215));
-  --surface: light-dark(oklch(1 0 0), oklch(0.235 0.014 215));
-  --field: light-dark(oklch(0.945 0.008 205), oklch(0.29 0.016 215));
-  --raised: light-dark(oklch(1 0 0), oklch(0.4 0.02 215));
-  --text: light-dark(oklch(0.24 0.02 220), oklch(0.95 0.006 210));
-  --muted: light-dark(oklch(0.47 0.02 220), oklch(0.74 0.015 215));
-  --hairline: light-dark(rgb(0 0 0 / 0.08), rgb(255 255 255 / 0.08));
-  --control-outline: light-dark(oklch(0.62 0.02 215), oklch(0.58 0.02 215));
-  --accent: light-dark(oklch(0.5 0.09 195), oklch(0.8 0.11 190));
-  --accent-hover: light-dark(oklch(0.45 0.085 195), oklch(0.85 0.1 190));
-  --accent-tint: light-dark(oklch(0.93 0.035 195), oklch(0.32 0.045 200));
-  --accent-tint-text: light-dark(oklch(0.38 0.075 195), oklch(0.87 0.08 190));
-  --on-accent: light-dark(oklch(1 0 0), oklch(0.22 0.04 200));
-  --danger: light-dark(oklch(0.5 0.17 25), oklch(0.77 0.13 25));
+  --page: oklch(0.185 0.012 215);
+  --surface: oklch(0.235 0.014 215);
+  --field: oklch(0.29 0.016 215);
+  --raised: oklch(0.4 0.02 215);
+  --text: oklch(0.95 0.006 210);
+  --muted: oklch(0.74 0.015 215);
+  --hairline: rgb(255 255 255 / 0.08);
+  --control-outline: oklch(0.58 0.02 215);
+  --accent: oklch(0.8 0.11 190);
+  --accent-hover: oklch(0.85 0.1 190);
+  --accent-tint: oklch(0.32 0.045 200);
+  --accent-tint-text: oklch(0.87 0.08 190);
+  --on-accent: oklch(0.22 0.04 200);
+  --danger: oklch(0.77 0.13 25);
   --card-shadow:
     0 0 0 1px var(--hairline), 0 1px 2px rgb(0 0 0 / 0.04), 0 8px 24px -8px rgb(0 0 0 / 0.1);
   --ease-out: cubic-bezier(0.2, 0, 0, 1);

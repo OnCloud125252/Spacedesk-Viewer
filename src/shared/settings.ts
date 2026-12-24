@@ -32,7 +32,8 @@ export const DEFAULT_SETTINGS: ViewerSettings = {
   quality: 70,
   frameRate: 60,
   inputEnabled: true,
-  touchMode: 'touchscreen',
+  // The touchpad works with every tested driver. Driver 2.1.34 and later ignore touchscreen input.
+  touchMode: 'touchpad',
   fullscreenOnConnect: false,
   autoReconnect: true,
   preventSleep: true,
@@ -62,7 +63,7 @@ export function normalizeSettings(input: unknown): ViewerSettings {
     quality: toInteger(source.quality, MIN_QUALITY, MAX_QUALITY, defaults.quality),
     frameRate: source.frameRate === 30 ? 30 : 60,
     inputEnabled: toBoolean(source.inputEnabled, defaults.inputEnabled),
-    touchMode: source.touchMode === 'touchpad' ? 'touchpad' : 'touchscreen',
+    touchMode: source.touchMode === 'touchscreen' ? 'touchscreen' : 'touchpad',
     fullscreenOnConnect: toBoolean(source.fullscreenOnConnect, defaults.fullscreenOnConnect),
     autoReconnect: toBoolean(source.autoReconnect, defaults.autoReconnect),
     preventSleep: toBoolean(source.preventSleep, defaults.preventSleep),

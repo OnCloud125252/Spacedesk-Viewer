@@ -5,6 +5,7 @@ import {
   MOUSE_FLAGS,
   PACKET_TYPES,
   TOUCH_FLAGS,
+  UNKNOWN_KEY_CODE,
 } from './constants.ts';
 import { KEY_MAPPINGS } from './key-codes.ts';
 
@@ -30,7 +31,7 @@ export function encodeDisconnect(): Buffer {
   return createHeader(PACKET_TYPES.disconnect);
 }
 
-/** Returns `undefined` for keys that Windows does not know. */
+/** Returns `undefined` for keys that have no mapping. */
 export function encodeInput(event: InputEvent, screen: Size): Buffer | undefined {
   switch (event.type) {
     case 'mouse-move':
@@ -77,7 +78,7 @@ function encodeKey(code: string, pressed: boolean): Buffer | undefined {
   const mapping = KEY_MAPPINGS.get(code);
   if (!mapping) return undefined;
   const packet = createHeader(PACKET_TYPES.keyboard);
-  packet.writeUInt32LE(mapping.virtualKey, 8);
+  packet.writeUInt32LE(UNKNOWN_KEY_CODE, 8);
   packet.writeUInt32LE(mapping.scanCode, 12);
   packet.writeUInt32LE(
     KEYBOARD_FLAGS.scanCode |

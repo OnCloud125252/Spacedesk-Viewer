@@ -6,6 +6,7 @@ import {
   MIN_HEIGHT,
   MIN_QUALITY,
   MIN_WIDTH,
+  normalizeSettings,
   type ViewerSettings,
 } from '../shared/settings';
 import type { ViewerApi } from '../shared/viewer-api';
@@ -44,7 +45,6 @@ export class SettingsForm {
   readonly #autoReconnect = requireElement('#auto-reconnect', HTMLInputElement);
   readonly #preventSleep = requireElement('#prevent-sleep', HTMLInputElement);
   #settings = DEFAULT_SETTINGS;
-  #saveCount = 0;
 
   constructor(viewer: Pick<ViewerApi, 'getSettings' | 'saveSettings'>) {
     this.#viewer = viewer;
@@ -71,17 +71,12 @@ export class SettingsForm {
   }
 
   async save(): Promise<void> {
-    this.#saveCount += 1;
-    const saveNumber = this.#saveCount;
-    this.#settings = this.#read();
-    this.#updateDependentControls();
+    // Normalizing here keeps this synchronous. A later answer could undo a field in progress.
+    this.#settings = normalizeSettings(this.#read());
+    this.#show();
     try {
-      const stored = await this.#viewer.saveSettings(this.#settings);
-      // A newer change is already on its way, so this answer would undo it on screen.
-      if (saveNumber !== this.#saveCount) return;
-      this.#settings = stored;
+      await this.#viewer.saveSettings(this.#settings);
       this.#error.textContent = '';
-      this.#show();
     } catch (error) {
       this.#showError('The settings could not be saved.', error);
     }

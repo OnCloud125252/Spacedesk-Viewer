@@ -352,7 +352,7 @@ describe('connected', () => {
         flags: 3,
         timestamp: expect.any(Number),
       },
-      { type: 'keyboard', virtualKey: 0x2e, scanCode: 0x53, flags: 11 },
+      { type: 'keyboard', keyCode: 0xff, scanCode: 0x53, flags: 11 },
       { type: 'mouse', deltaX: -1, deltaY: 2, wheelDelta: 0, flags: 1 },
     ]);
   });

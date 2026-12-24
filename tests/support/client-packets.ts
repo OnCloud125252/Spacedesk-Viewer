@@ -19,7 +19,7 @@ export type ReceivedPacket =
   | { type: 'acknowledgement' }
   | { type: 'disconnect' }
   | { type: 'mouse'; deltaX: number; deltaY: number; wheelDelta: number; flags: number }
-  | { type: 'keyboard'; virtualKey: number; scanCode: number; flags: number }
+  | { type: 'keyboard'; keyCode: number; scanCode: number; flags: number }
   | { type: 'touch'; x: number; y: number; screen: Size; flags: number; timestamp: number };
 
 /** Decodes a viewer packet the way the driver does. Throws a `ProtocolError` for an invalid packet. */
@@ -44,7 +44,7 @@ export function decodeClientPacket({ type, header, payload }: Packet): ReceivedP
     case PACKET_TYPES.keyboard:
       return {
         type: 'keyboard',
-        virtualKey: header.readUInt32LE(8),
+        keyCode: header.readUInt32LE(8),
         scanCode: header.readUInt32LE(12),
         flags: header.readUInt32LE(16),
       };

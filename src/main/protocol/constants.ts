@@ -42,3 +42,7 @@ export const TOUCH_FLAGS = {
   down: 0x2,
   up: 0x4,
 } as const;
+
+// The driver reads this field as an Android key code, not as a Windows virtual key. It uses the
+// scan code only when the key code is unknown to it, and it drops the key when the field is 0.
+export const UNKNOWN_KEY_CODE = 0xff;

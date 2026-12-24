@@ -1,11 +1,9 @@
-/* The remote screen is always on black, so its controls look the same in light and dark. */
 .session {
   position: fixed;
   inset: 0;
   overflow: hidden;
   color: white;
   background: black;
-  color-scheme: dark;
 }
 
 .picture {

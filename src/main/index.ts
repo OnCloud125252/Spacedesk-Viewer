@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { app, BrowserWindow, ipcMain, Menu } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme } from 'electron';
 import { IPC_CHANNELS } from '../shared/viewer-api';
 import { parseInputEvent } from './parse-input-event';
 import { SessionHost } from './session-host';
@@ -16,7 +16,8 @@ function createWindow(store: SettingsStore): void {
     minHeight: 360,
     show: false,
     title: app.name,
-    backgroundColor: '#000000',
+    // Matches the page color, so the window does not flash before the page is ready.
+    backgroundColor: '#0d1416',
     webPreferences: {
       preload: join(import.meta.dirname, '../preload/index.cjs'),
       sandbox: true,
@@ -80,6 +81,7 @@ function setApplicationMenu(): void {
 
 async function start(): Promise<void> {
   await app.whenReady();
+  nativeTheme.themeSource = 'dark';
   const store = await SettingsStore.open(join(app.getPath('userData'), 'settings.json'));
   setApplicationMenu();
   registerIpcHandlers(store);
@@ -97,7 +99,11 @@ if (app.requestSingleInstanceLock()) {
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit();
   });
-  await start();
+  // Electron emits `ready` only after this module has loaded, so a top-level await would deadlock.
+  start().catch((error: unknown) => {
+    dialog.showErrorBox(`${app.name} could not start`, String(error));
+    app.exit(1);
+  });
 } else {
   app.quit();
 }

@@ -7,7 +7,7 @@
       content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="color-scheme" content="light dark" />
+    <meta name="color-scheme" content="dark" />
     <title>Viewer for spacedesk (Unofficial)</title>
     <link rel="stylesheet" href="./base.css" />
     <link rel="stylesheet" href="./start-screen.css" />
@@ -133,23 +133,29 @@
                 />
               </label>
               <p id="keyboard-note" class="note">
-                Keyboard: spacedesk driver 2.2.11 and later ignore it on unencrypted connections,
-                which is the only kind this viewer supports.
+                Newer spacedesk drivers ignore the keyboard on unencrypted connections, the only kind
+                this viewer supports. It works with 1.0.75, but not with 2.1.28 or later.
               </p>
             </div>
-            <fieldset id="touch-mode" class="setting" data-testid="setting-touchMode">
-              <legend>Touch mode</legend>
-              <div class="segments">
-                <label class="segment">
-                  <input type="radio" name="touchMode" value="touchscreen" />
-                  <span>Touchscreen</span>
-                </label>
-                <label class="segment">
-                  <input type="radio" name="touchMode" value="touchpad" />
-                  <span>Touchpad</span>
-                </label>
-              </div>
-            </fieldset>
+            <div class="setting-with-note">
+              <fieldset id="touch-mode" class="setting" aria-describedby="touch-note" data-testid="setting-touchMode">
+                <legend>Touch mode</legend>
+                <div class="segments">
+                  <label class="segment">
+                    <input type="radio" name="touchMode" value="touchscreen" />
+                    <span>Touchscreen</span>
+                  </label>
+                  <label class="segment">
+                    <input type="radio" name="touchMode" value="touchpad" />
+                    <span>Touchpad</span>
+                  </label>
+                </div>
+              </fieldset>
+              <p id="touch-note" class="note">
+                Touchscreen works with driver 1.0.75 and 2.1.28. Version 2.1.34 and later ignore it, so
+                use Touchpad there.
+              </p>
+            </div>
           </div>
 
           <div class="settings-group">

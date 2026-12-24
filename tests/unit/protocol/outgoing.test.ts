@@ -53,17 +53,20 @@ describe('encodeInput', () => {
   });
 
   it.each([
-    ['KeyA', true, { 8: 0x41, 12: 0x1e, 16: 8 }],
-    ['KeyA', false, { 8: 0x41, 12: 0x1e, 16: 10 }],
-    ['ArrowUp', true, { 8: 0x26, 12: 0x48, 16: 9 }],
-    ['ArrowUp', false, { 8: 0x26, 12: 0x48, 16: 11 }],
+    ['KeyA', true, { 8: 0xff, 12: 0x1e, 16: 8 }],
+    ['KeyA', false, { 8: 0xff, 12: 0x1e, 16: 10 }],
+    ['ArrowUp', true, { 8: 0xff, 12: 0x48, 16: 9 }],
+    ['ArrowUp', false, { 8: 0xff, 12: 0x48, 16: 11 }],
   ] as const)('encodes key %s with pressed %s', (code, pressed, fields) => {
     expect(encodeInput({ type: 'key', code, pressed }, SCREEN)).toEqual(
       createServerPacket(11, fields),
     );
   });
 
-  it.each(['', 'Unidentified', 'constructor'])('ignores the unknown key code "%s"', (code) => {
-    expect(encodeInput({ type: 'key', code, pressed: true }, SCREEN)).toBeUndefined();
-  });
+  it.each(['', 'Unidentified', 'constructor', 'Pause', 'ContextMenu'])(
+    'ignores the unknown key code "%s"',
+    (code) => {
+      expect(encodeInput({ type: 'key', code, pressed: true }, SCREEN)).toBeUndefined();
+    },
+  );
 });
