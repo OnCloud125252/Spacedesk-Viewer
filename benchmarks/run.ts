@@ -1,0 +1,221 @@
+import { type ChildProcess, spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { DEFAULT_SETTINGS } from '../src/shared/settings.ts';
+import { type Frame, ReplayDriver } from './replay-driver.ts';
+import { createRepeats, createSmallChanges, createVideo } from './workloads.ts';
+
+interface ProcessSample {
+  type: string;
+  cpuSeconds: number;
+  footprint: number;
+}
+interface Sample {
+  time: number;
+  processes: ProcessSample[];
+  marks: Record<string, number>;
+}
+type Result = Record<string, number>;
+
+const FULL_HD = { width: 1920, height: 1080 };
+const RETINA = { width: 3024, height: 1964 };
+const MEASURE_TIME = Number(process.env.BENCHMARK_SECONDS ?? 5) * 1000;
+const MEGABYTE = 1024 * 1024;
+
+class RunningApp {
+  readonly #child: ChildProcess;
+  readonly #answers = new Map<number, (value: unknown) => void>();
+  readonly loaded: Promise<void>;
+  #lastId = 0;
+
+  constructor(checkout: string) {
+    const profile = mkdtempSync(join(tmpdir(), 'viewer-benchmark-'));
+    writeFileSync(
+      join(profile, 'settings.json'),
+      JSON.stringify({ settings: { ...DEFAULT_SETTINGS, preventSleep: false } }),
+    );
+    const electron = createRequire(join(checkout, 'package.json'))('electron') as unknown as string;
+    this.#child = spawn(
+      electron,
+      [join(import.meta.dirname, 'host-main.mjs'), `--user-data-dir=${profile}`],
+      {
+        env: {
+          ...process.env,
+          BENCHMARK_CHECKOUT: checkout,
+          BENCHMARK_SPAWN_TIME: String(Date.now()),
+        },
+        stdio: ['ignore', 'ignore', process.env.BENCHMARK_DEBUG ? 'inherit' : 'ignore', 'ipc'],
+      },
+    );
+    this.loaded = new Promise((done) => {
+      this.#child.on('message', (message: { type: string; id: number; value: unknown }) => {
+        if (message.type === 'loaded') done();
+        else this.#answers.get(message.id)?.(message.value);
+      });
+    });
+  }
+
+  ask<Value>(command: string, argument?: string): Promise<Value> {
+    const id = ++this.#lastId;
+    return new Promise((done) => {
+      this.#answers.set(id, done as (value: unknown) => void);
+      this.#child.send({ id, command, argument });
+    });
+  }
+
+  async quit(): Promise<void> {
+    const exited = new Promise((done) => this.#child.once('exit', done));
+    this.#child.send({ id: 0, command: 'quit' });
+    await Promise.race([exited, delay(5000)]);
+    this.#child.kill('SIGKILL');
+  }
+}
+
+function cpuSeconds(sample: Sample, type?: string): number {
+  return sample.processes
+    .filter((entry) => type === undefined || entry.type === type)
+    .reduce((sum, entry) => sum + entry.cpuSeconds, 0);
+}
+
+function percentile(values: number[], share: number): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * share))] ?? 0;
+}
+
+async function measureCpu(
+  app: RunningApp,
+): Promise<{ percent: number; seconds: number; byType: Result }> {
+  const before = await app.ask<Sample>('cpu');
+  await delay(MEASURE_TIME);
+  const after = await app.ask<Sample>('cpu');
+  const elapsed = (after.time - before.time) / 1000;
+  const types = [...new Set(after.processes.map((entry) => entry.type))];
+  const byType = Object.fromEntries(
+    types.map((type) => [
+      type,
+      (100 * (cpuSeconds(after, type) - cpuSeconds(before, type))) / elapsed,
+    ]),
+  );
+  const seconds = cpuSeconds(after) - cpuSeconds(before);
+  return { percent: (100 * seconds) / elapsed, seconds, byType };
+}
+
+async function readMemory(app: RunningApp): Promise<{ total: number; byType: Result }> {
+  const { processes } = await app.ask<Sample>('sample');
+  const byType: Result = {};
+  for (const { type, footprint } of processes)
+    byType[type] = (byType[type] ?? 0) + footprint / MEGABYTE;
+  return { total: Object.values(byType).reduce((sum, value) => sum + value, 0), byType };
+}
+
+async function runOnce(checkout: string): Promise<{ result: Result; details: unknown }> {
+  const result: Result = {};
+  const details: Record<string, unknown> = {};
+  const driver = new ReplayDriver();
+  await driver.start();
+  const app = new RunningApp(checkout);
+  await app.loaded;
+  await delay(3000);
+
+  const start = await app.ask<Sample>('sample');
+  const paint = await app.ask<number>(
+    'evaluate',
+    `performance.timeOrigin + (performance.getEntriesByName('first-contentful-paint')[0]?.startTime ?? 0) - ${start.time}`,
+  );
+  result['startup: window shown (ms)'] = start.marks.shown ?? 0;
+  result['startup: CPU until idle (ms)'] = 1000 * cpuSeconds(start);
+  details.marks = { ...start.marks, paint };
+  const startMemory = await readMemory(app);
+  result['start screen: memory (MB)'] = startMemory.total;
+  details.startMemory = startMemory.byType;
+  result['start screen: processes'] = start.processes.length;
+  result['start screen: CPU (%)'] = (await measureCpu(app)).percent;
+
+  const identified = driver.identified();
+  await app.ask('connect');
+  await identified;
+
+  const play = async (name: string, frames: Frame[], framesPerSecond: number): Promise<void> => {
+    driver.play(frames, framesPerSecond);
+    await delay(1500);
+    driver.play(frames, framesPerSecond);
+    const cpu = await measureCpu(app);
+    const { frames: count, seconds, latencies } = driver.statistics();
+    result[`${name}: frames per second`] = count / seconds;
+    if (framesPerSecond > 0) result[`${name}: CPU (%)`] = cpu.percent;
+    result[`${name}: CPU per frame (ms)`] = (1000 * cpu.seconds) / Math.max(1, count);
+    result[`${name}: latency median (ms)`] = percentile(latencies, 0.5);
+    result[`${name}: latency p99 (ms)`] = percentile(latencies, 0.99);
+    details[name] = cpu.byType;
+    driver.pause();
+    await delay(300);
+  };
+  const video = createVideo(FULL_HD);
+  await play('1080p video 60 fps', video, 60);
+  const memory = await readMemory(app);
+  result['1080p session: memory (MB)'] = memory.total;
+  details.sessionMemory = memory.byType;
+  await play('1080p video maximum', video, 0);
+  await play('1080p small changes 60 fps', createSmallChanges(FULL_HD), 60);
+  await play('1080p unchanged 60 fps', createRepeats(FULL_HD), 60);
+  await play('retina video 60 fps', createVideo(RETINA), 60);
+  await play('retina video maximum', createVideo(RETINA), 0);
+
+  await delay(1000);
+  result['connected, still picture: CPU (%)'] = (await measureCpu(app)).percent;
+  driver.play(video, 60);
+  await app.ask('hide');
+  await delay(1500);
+  result['hidden window, 1080p video: CPU (%)'] = (await measureCpu(app)).percent;
+  await app.ask('restore');
+  driver.pause();
+
+  await app.quit();
+  driver.stop();
+  return { result, details };
+}
+
+const [mode, ...checkouts] = process.argv.slice(2);
+if (mode !== 'run' || checkouts.length === 0)
+  throw new Error('Usage: node benchmarks/run.ts run <checkout> [<checkout> …]');
+const rounds = Number(process.env.BENCHMARK_ROUNDS ?? 3);
+const results = new Map(checkouts.map((checkout) => [checkout, [] as Result[]]));
+const details: Record<string, unknown> = {};
+for (let round = 0; round < rounds; round++) {
+  // The alternating order spreads the drift of the machine over all checkouts.
+  for (const checkout of round % 2 === 0 ? checkouts : checkouts.toReversed()) {
+    const outcome = await runOnce(resolve(checkout));
+    results.get(checkout)?.push(outcome.result);
+    details[checkout] = outcome.details;
+  }
+}
+const medians = checkouts.map((checkout) => {
+  const runs = results.get(checkout) ?? [];
+  return Object.fromEntries(
+    Object.keys(runs[0] ?? {}).map((name) => [
+      name,
+      percentile(
+        runs.map((run) => run[name] ?? 0),
+        0.5,
+      ),
+    ]),
+  );
+});
+for (const name of Object.keys(medians[0] ?? {})) {
+  const values = medians.map((median) => (median[name] ?? 0).toFixed(2).padStart(10));
+  const ratio =
+    medians.length === 2
+      ? `  ×${((medians[0]?.[name] ?? 0) / (medians[1]?.[name] || Number.NaN)).toFixed(2)}`
+      : '';
+  console.log(`${name.padEnd(46)}${values.join('')}${ratio}`);
+}
+mkdirSync('benchmark-results', { recursive: true });
+const file = join('benchmark-results', `${new Date().toISOString().replaceAll(':', '-')}.json`);
+writeFileSync(
+  file,
+  JSON.stringify({ checkouts, medians, results: [...results.values()], details }, null, 2),
+);
+console.log(`Saved ${file}`);

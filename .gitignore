@@ -93,3 +93,4 @@ out/
 dist
 test-results
 playwright-report
+benchmark-results

@@ -1,0 +1,72 @@
+// Starts the built app of any checkout without taking the focus, and answers measurement requests.
+import { execFile } from 'node:child_process';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
+import { app, BrowserWindow, screen } from 'electron';
+
+const { BENCHMARK_CHECKOUT: checkout, BENCHMARK_SPAWN_TIME: spawnTime } = process.env;
+const run = promisify(execFile);
+const since = () => Date.now() - Number(spawnTime);
+const marks = { mainStart: since() };
+
+app.setActivationPolicy?.('accessory');
+const showInactive = BrowserWindow.prototype.showInactive;
+BrowserWindow.prototype.show = function show() {
+  const { workArea } = screen.getPrimaryDisplay();
+  const { width, height } = this.getBounds();
+  this.setPosition(workArea.x + workArea.width - width, workArea.y + workArea.height - height);
+  this.setIgnoreMouseEvents(true);
+  this.setAlwaysOnTop(true);
+  showInactive.call(this);
+  marks.shown ??= since();
+};
+app.on('browser-window-created', (_event, window) => {
+  window.webContents.once('did-finish-load', () => {
+    marks.loaded ??= since();
+    process.send?.({ type: 'loaded' });
+  });
+});
+
+async function readFootprint(pid) {
+  if (process.platform !== 'darwin') return 0;
+  const { stdout } = await run('footprint', ['-p', String(pid), '-f', 'bytes', '--noCategories']);
+  return Number(/Footprint:\s*(\d+)/.exec(stdout)?.[1] ?? 0);
+}
+
+async function sample() {
+  const metrics = app.getAppMetrics();
+  const processes = await Promise.all(
+    metrics.map(async ({ pid, type, name, serviceName, cpu, memory }) => ({
+      type: serviceName ?? name ?? type,
+      cpuSeconds: cpu.cumulativeCPUUsage ?? 0,
+      wakeups: cpu.idleWakeupsPerSecond,
+      workingSet: memory.workingSetSize * 1024,
+      footprint: await readFootprint(pid).catch(() => 0),
+    })),
+  );
+  return { time: Date.now(), processes, marks };
+}
+
+process.on('message', async ({ id, command, argument }) => {
+  const [window] = BrowserWindow.getAllWindows();
+  const answers = {
+    sample,
+    cpu: async () => ({
+      time: Date.now(),
+      processes: app.getAppMetrics().map(({ type, name, serviceName, cpu }) => ({
+        type: serviceName ?? name ?? type,
+        cpuSeconds: cpu.cumulativeCPUUsage ?? 0,
+      })),
+    }),
+    connect: () => window.webContents.executeJavaScript(`window.viewer.connect('127.0.0.1')`),
+    evaluate: () => window.webContents.executeJavaScript(argument),
+    minimize: async () => window.minimize(),
+    hide: async () => window.hide(),
+    restore: async () => window.showInactive(),
+    quit: async () => app.quit(),
+  };
+  process.send?.({ type: 'answer', id, value: await answers[command]() });
+});
+
+await import(pathToFileURL(join(checkout, 'out/main/index.js')).href);
