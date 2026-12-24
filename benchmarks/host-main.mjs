@@ -59,7 +59,12 @@ process.on('message', async ({ id, command, argument }) => {
         cpuSeconds: cpu.cumulativeCPUUsage ?? 0,
       })),
     }),
-    connect: () => window.webContents.executeJavaScript(`window.viewer.connect('127.0.0.1')`),
+    // Like a user: the page prepares its decoder before it asks for a connection.
+    connect: () =>
+      window.webContents.executeJavaScript(
+        `document.querySelector('#host').value = '127.0.0.1';
+         document.querySelector('#connect-form').requestSubmit();`,
+      ),
     evaluate: () => window.webContents.executeJavaScript(argument),
     minimize: async () => window.minimize(),
     hide: async () => window.hide(),

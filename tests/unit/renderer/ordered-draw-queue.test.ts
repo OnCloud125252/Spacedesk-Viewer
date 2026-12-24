@@ -12,10 +12,12 @@ describe('OrderedDrawQueue', () => {
   let queue: OrderedDrawQueue<string, string>;
 
   function push(...items: string[]): void {
-    for (const item of items) {
-      decoders.set(item, Promise.withResolvers());
-      queue.push(item);
-    }
+    for (const item of items) decoders.set(item, Promise.withResolvers());
+    queue.push(items);
+  }
+
+  function decode(item: string, picture = item.toUpperCase()): void {
+    decoders.get(item)?.resolve(picture);
   }
 
   beforeEach(() => {
@@ -33,63 +35,111 @@ describe('OrderedDrawQueue', () => {
         events.push(`draw ${picture}`);
       },
       dispose: (picture) => events.push(`dispose ${picture}`),
-      acknowledge: () => events.push('acknowledge'),
+      finishBatch: (allDrawn) => events.push(`finish ${allDrawn}`),
       reportError: (error) => events.push(`error ${(error as Error).message}`),
     });
   });
 
-  it('draws in arrival order when decoding ends in another order', async () => {
+  it('draws in arrival order across batches when decoding ends in another order', async () => {
     push('a', 'b');
-    decoders.get('b')?.resolve('B');
+    push('c');
+    decode('c');
+    decode('b');
     await settle();
     expect(events).toEqual([]);
-    decoders.get('a')?.resolve('A');
+    decode('a');
     await settle();
     expect(events).toEqual([
       'draw A',
       'dispose A',
-      'acknowledge',
       'draw B',
       'dispose B',
-      'acknowledge',
+      'finish true',
+      'draw C',
+      'dispose C',
+      'finish true',
     ]);
   });
 
-  it('acknowledges a tile that cannot be decoded and goes on', async () => {
+  it('finishes each batch once, as soon as its last item is drawn', async () => {
     push('a', 'b');
+    push('c');
+    decode('a');
+    await settle();
+    expect(events).toEqual(['draw A', 'dispose A']);
+    decode('b');
+    await settle();
+    expect(events.filter((event) => event.startsWith('finish'))).toEqual(['finish true']);
+  });
+
+  it('finishes a batch without items in its turn', async () => {
+    push('a');
+    queue.push([]);
+    await settle();
+    expect(events).toEqual([]);
+    decode('a');
+    await settle();
+    expect(events).toEqual(['draw A', 'dispose A', 'finish true', 'finish true']);
+  });
+
+  it('reports a tile that cannot be decoded, draws the others, and finishes the batch', async () => {
+    push('a', 'b');
+    push('c');
     decoders.get('a')?.reject(new Error('broken'));
-    decoders.get('b')?.resolve('B');
+    decode('b');
+    decode('c');
     await settle();
-    expect(events).toEqual(['error broken', 'acknowledge', 'draw B', 'dispose B', 'acknowledge']);
+    expect(events).toEqual([
+      'error broken',
+      'draw B',
+      'dispose B',
+      'finish false',
+      'draw C',
+      'dispose C',
+      'finish true',
+    ]);
   });
 
-  it('acknowledges a tile whose decoder fails at once', async () => {
-    queue.push('unknown');
+  it('finishes a batch whose decoder fails at once', async () => {
+    queue.push(['unknown']);
     await settle();
-    expect(events).toEqual(['error No decoder for unknown', 'acknowledge']);
+    expect(events).toEqual(['error No decoder for unknown', 'finish false']);
   });
 
-  it('disposes and acknowledges once when drawing fails', async () => {
+  it('disposes the picture and finishes once when drawing fails', async () => {
     drawError = new Error('lost canvas');
     push('a');
-    decoders.get('a')?.resolve('A');
+    decode('a');
     await settle();
-    expect(events).toEqual(['dispose A', 'error lost canvas', 'acknowledge']);
+    expect(events).toEqual(['error lost canvas', 'dispose A', 'finish false']);
   });
 
-  it('acknowledges discarded tiles without drawing them, but draws later ones', async () => {
-    push('old');
+  it('finishes discarded batches without drawing them, but draws later ones', async () => {
+    push('old', 'older');
     queue.discardPending();
     push('new');
-    decoders.get('new')?.resolve('NEW');
-    decoders.get('old')?.resolve('OLD');
+    decode('new');
+    decode('older');
+    decode('old');
     await settle();
     expect(events).toEqual([
       'dispose OLD',
-      'acknowledge',
+      'dispose OLDER',
+      'finish false',
       'draw NEW',
       'dispose NEW',
-      'acknowledge',
+      'finish true',
     ]);
+  });
+
+  it('disposes each decoded picture exactly once', async () => {
+    drawError = new Error('lost canvas');
+    push('a', 'b');
+    queue.discardPending();
+    push('c');
+    for (const item of ['a', 'b', 'c']) decode(item);
+    await settle();
+    const disposed = events.filter((event) => event.startsWith('dispose'));
+    expect(disposed).toEqual(['dispose A', 'dispose B', 'dispose C']);
   });
 });

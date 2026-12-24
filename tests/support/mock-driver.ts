@@ -8,6 +8,7 @@ import { createServerPacket, createTilePacket } from './server-packets.ts';
 import { type Color, encodeTwoColorJpeg } from './two-color-jpeg.ts';
 
 const PING_INTERVAL = 7_000;
+const MAXIMUM_CONSECUTIVE_TIME_OUTS = 10;
 const BAND_COUNT = 4;
 // The real driver sends fragments in any order. A fixed order keeps the tests repeatable.
 const BAND_ORDER = [2, 0, 3, 1];
@@ -20,10 +21,13 @@ const WHITE: Color = [255, 255, 255];
 interface Client {
   socket: Socket;
   reader: PacketReader;
-  frame: Buffer | undefined;
+  /** Set by the identification. */
+  frames: readonly Buffer[] | undefined;
+  sentFrameCount: number;
   frameInterval: number;
   lastFrameTime: number;
   isAwaitingAcknowledgement: boolean;
+  consecutiveTimeOutCount: number;
   timers: Set<NodeJS.Timeout>;
 }
 
@@ -32,6 +36,16 @@ export interface MockDriverOptions {
   port?: number;
   /** Accept connections, but never send anything. */
   silent?: boolean;
+  /**
+   * Each item is the packets of one frame. Each connection sends them in turn, and then repeats
+   * the last one, as the driver does for a still screen. Without them, it repeats one test pattern.
+   */
+  frames?: readonly Buffer[];
+  /**
+   * Milliseconds. Like the real driver after 3 s, send the next frame without an acknowledgement,
+   * and stop sending frames after 10 such time-outs in a row. Without it, wait for ever.
+   */
+  acknowledgementTimeout?: number;
 }
 
 /** Red, lime, blue and white quarters, from the top left to the bottom right. */
@@ -57,13 +71,24 @@ export class MockDriver extends EventEmitter<{ packet: [ReceivedPacket] }> {
   framesSent = 0;
   /** Counts all connections since the creation of the mock driver. */
   connectionCount = 0;
+  /** Counts the frames that were sent after a missing acknowledgement, in all connections. */
+  acknowledgementTimeOutCount = 0;
+  readonly #frames: readonly Buffer[] | undefined;
+  readonly #acknowledgementTimeout: number | undefined;
   readonly #clients = new Set<Client>();
   readonly #server = createServer((socket) => this.#accept(socket));
 
-  constructor({ port = 0, silent = false }: MockDriverOptions = {}) {
+  constructor({
+    port = 0,
+    silent = false,
+    frames,
+    acknowledgementTimeout,
+  }: MockDriverOptions = {}) {
     super();
     this.port = port;
     this.silent = silent;
+    this.#frames = frames;
+    this.#acknowledgementTimeout = acknowledgementTimeout;
   }
 
   get ackCount(): number {
@@ -105,10 +130,12 @@ export class MockDriver extends EventEmitter<{ packet: [ReceivedPacket] }> {
     const client: Client = {
       socket,
       reader: new PacketReader(),
-      frame: undefined,
+      frames: undefined,
+      sentFrameCount: 0,
       frameInterval: 0,
       lastFrameTime: 0,
       isAwaitingAcknowledgement: false,
+      consecutiveTimeOutCount: 0,
       timers: new Set(),
     };
     this.connectionCount += 1;
@@ -136,7 +163,7 @@ export class MockDriver extends EventEmitter<{ packet: [ReceivedPacket] }> {
   }
 
   #handlePacket(client: Client, packet: ReceivedPacket): void {
-    const isIdentified = client.frame !== undefined;
+    const isIdentified = client.frames !== undefined;
     if ((packet.type === 'identification') === isIdentified) {
       throw new ProtocolError('The identification must be the first packet, and sent only once');
     }
@@ -145,6 +172,7 @@ export class MockDriver extends EventEmitter<{ packet: [ReceivedPacket] }> {
     if (packet.type === 'disconnect') client.socket.end();
     if (packet.type === 'acknowledgement' && client.isAwaitingAcknowledgement) {
       client.isAwaitingAcknowledgement = false;
+      client.consecutiveTimeOutCount = 0;
       this.#scheduleFrame(client);
     }
     this.emit('packet', packet);
@@ -154,7 +182,7 @@ export class MockDriver extends EventEmitter<{ packet: [ReceivedPacket] }> {
     client: Client,
     { resolution, frameRate }: Extract<ReceivedPacket, { type: 'identification' }>,
   ): void {
-    client.frame = createFrame(resolution);
+    client.frames = this.#frames ?? [createFrame(resolution)];
     client.frameInterval = 1000 / frameRate;
     this.#send(
       client,
@@ -184,11 +212,30 @@ export class MockDriver extends EventEmitter<{ packet: [ReceivedPacket] }> {
   }
 
   #sendFrame(client: Client): void {
-    if (this.silent || !client.frame) return;
-    this.#send(client, client.frame);
+    const { frames, sentFrameCount } = client;
+    const frame = frames?.[Math.min(sentFrameCount, frames.length - 1)];
+    if (this.silent || !frame) return;
+    this.#send(client, frame);
+    client.sentFrameCount += 1;
     client.lastFrameTime = performance.now();
     client.isAwaitingAcknowledgement = true;
     this.framesSent += 1;
+    if (this.#acknowledgementTimeout !== undefined) {
+      this.#watchAcknowledgement(client, client.sentFrameCount, this.#acknowledgementTimeout);
+    }
+  }
+
+  #watchAcknowledgement(client: Client, frameCount: number, timeout: number): void {
+    const timer = setTimeout(() => {
+      client.timers.delete(timer);
+      const isAcknowledged =
+        !client.isAwaitingAcknowledgement || client.sentFrameCount > frameCount;
+      if (isAcknowledged) return;
+      this.acknowledgementTimeOutCount += 1;
+      client.consecutiveTimeOutCount += 1;
+      if (client.consecutiveTimeOutCount < MAXIMUM_CONSECUTIVE_TIME_OUTS) this.#sendFrame(client);
+    }, timeout);
+    client.timers.add(timer);
   }
 
   #send({ socket }: Client, packet: Buffer): void {

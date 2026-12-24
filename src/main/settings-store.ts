@@ -44,10 +44,13 @@ export class SettingsStore {
     this.#state = state;
   }
 
+  /** Does not wait for the write that stores a new client ID or a corrected file. */
   static async open(filePath: string): Promise<SettingsStore> {
-    const store = new SettingsStore(filePath, parseState(await readIfPresent(filePath)));
+    const text = await readIfPresent(filePath);
+    const store = new SettingsStore(filePath, parseState(text));
     // Windows uses the client ID to remember the display arrangement, so it must survive restarts.
-    await store.#write();
+    // A failed write is tried again with the next save, which writes the whole state.
+    if (store.#serialize() !== text) store.#write().catch(() => undefined);
     return store;
   }
 
@@ -66,8 +69,12 @@ export class SettingsStore {
     return saved;
   }
 
+  #serialize(): string {
+    return `${JSON.stringify(this.#state, null, 2)}\n`;
+  }
+
   async #write(): Promise<void> {
-    const text = `${JSON.stringify(this.#state, null, 2)}\n`;
+    const text = this.#serialize();
     const previousWrite = this.#lastWrite;
     this.#lastWrite = (async () => {
       // A failed write is reported to its own caller and must not block the next one.

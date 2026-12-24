@@ -10,8 +10,10 @@ import type {
   Tile,
 } from '../shared/session-types.ts';
 import type { FrameRate } from '../shared/settings.ts';
+import { DrawnTiles } from './drawn-tiles.ts';
+import { FlowControl } from './flow-control.ts';
 import { PressedInput } from './pressed-input.ts';
-import { DRIVER_PORT, FRAGMENTS_PER_ACKNOWLEDGEMENT } from './protocol/constants.ts';
+import { DRIVER_PORT } from './protocol/constants.ts';
 import { encodeIdentification } from './protocol/identification.ts';
 import { decodeServerPacket, type ServerMessage } from './protocol/incoming.ts';
 import {
@@ -41,11 +43,14 @@ export interface SessionTimings {
   reconnectDelays: readonly number[];
   /** A connection that lasts this long resets the count of reconnect attempts. */
   stableConnectionTime: number;
+  /** While the picture is not wanted, each due acknowledgement waits at most this long. */
+  maximumAcknowledgementHold: number;
 }
 
 interface SessionEvents {
   status: [ConnectionStatus];
-  tile: [Tile];
+  /** All tiles of one event loop turn, in arrival order. */
+  tiles: [Tile[]];
   'screen-visible': [boolean];
   'cursor-position': [CursorPosition];
   'cursor-bitmap': [CursorBitmap];
@@ -57,12 +62,8 @@ interface Connection {
   /** True after the first valid packet. A TCP connection alone does not prove a driver. */
   isEstablished: boolean;
   establishedTime: number;
-  settledFragments: number;
-}
-
-interface OutstandingTile {
-  connection: Connection;
-  isFragment: boolean;
+  flowControl: FlowControl;
+  drawnTiles: DrawnTiles;
 }
 
 const DEFAULT_TIMINGS: SessionTimings = {
@@ -71,6 +72,10 @@ const DEFAULT_TIMINGS: SessionTimings = {
   inactivityTimeout: 30_000,
   reconnectDelays: [1_000, 2_000, 4_000, 8_000, 15_000],
   stableConnectionTime: 15_000,
+  // Without an acknowledgement, the driver sends the next frame after 3 s anyway, and after 10 such
+  // time-outs in a row it stops and later closes the connection. A hold below 3 s keeps a hidden
+  // window connected at about 0.5 frames per second.
+  maximumAcknowledgementHold: 2_000,
 };
 
 const CLOSE_TIMEOUT = 1_000;
@@ -106,8 +111,15 @@ export class ViewerSession extends EventEmitter<SessionEvents> {
   #reconnectAttempt = 0;
   #screen: Size;
   readonly #pressedInput = new PressedInput();
-  // The renderer can still draw tiles of a lost connection after a reconnect.
-  readonly #outstandingTiles: OutstandingTile[] = [];
+  #isPictureWanted = true;
+  /** Tiles of the current connection that wait for the end of the event loop turn. */
+  #waitingTiles: Tile[] = [];
+  #tileFlush: NodeJS.Immediate | undefined;
+  /**
+   * The connection of each emitted tile that the renderer has not answered yet, in order. The
+   * renderer can still answer for tiles of a lost connection after a reconnect.
+   */
+  #undrawnTileConnections: Connection[] = [];
 
   constructor(options: SessionOptions, timings: SessionTimings = DEFAULT_TIMINGS) {
     super();
@@ -128,27 +140,44 @@ export class ViewerSession extends EventEmitter<SessionEvents> {
   }
 
   disconnect(): void {
+    this.#flushTiles();
     if (this.#phase === 'disconnected') return;
     this.#phase = 'disconnected';
     const connection = this.#releaseConnection();
-    if (connection?.isEstablished) {
-      const { socket } = connection;
-      this.#releasePressedInput(socket);
-      // An immediate destroy can reset the connection before the driver reads the packet.
-      socket.end(encodeDisconnect());
-      socket.setTimeout(CLOSE_TIMEOUT, () => socket.destroy());
-    } else {
-      connection?.socket.destroy();
-    }
+    if (connection) this.#close(connection);
     this.emit('status', { state: 'idle' });
   }
 
-  /** Call exactly once for each `tile` event, in the same order. */
-  acknowledgeTile(): void {
-    const tile = this.#outstandingTiles.shift();
-    if (tile && tile.connection === this.#connection) {
-      this.#settleTile(tile.connection, tile.isFragment);
+  /**
+   * Call once for each `tiles` event, in the same order, with the number of its tiles, after each
+   * tile is drawn or dropped. `allDrawn` is false when a tile is not on the canvas.
+   */
+  acknowledgeTiles(count: number, allDrawn: boolean): void {
+    if (!allDrawn) this.forgetDrawnTiles();
+    for (const connection of this.#undrawnTileConnections.splice(0, count)) {
+      if (connection === this.#connection) connection.flowControl.settleSentTile();
     }
+  }
+
+  /** While the picture is not wanted, the driver sends no new frame. Pings and input go on. */
+  setPictureWanted(isWanted: boolean): void {
+    this.#isPictureWanted = isWanted;
+    this.#connection?.flowControl.setPictureWanted(isWanted);
+  }
+
+  /** Call when the canvas may have lost its content, so that repeats are drawn again. */
+  forgetDrawnTiles(): void {
+    this.#connection?.drawnTiles.clear();
+  }
+
+  /** Only a new connection makes the driver send the whole screen, and not just its changes. */
+  requestFullFrame(): void {
+    this.#flushTiles();
+    const connection = this.#connection;
+    if (!connection?.isEstablished) return;
+    this.#releaseConnection();
+    this.#close(connection);
+    this.#openConnection();
   }
 
   sendInput(event: InputEvent): void {
@@ -168,6 +197,18 @@ export class ViewerSession extends EventEmitter<SessionEvents> {
     return this.#phase === 'active';
   }
 
+  #close(connection: Connection): void {
+    const { socket } = connection;
+    if (!connection.isEstablished) {
+      socket.destroy();
+      return;
+    }
+    this.#releasePressedInput(socket);
+    // An immediate destroy can reset the connection before the driver reads the packet.
+    socket.end(encodeDisconnect());
+    socket.setTimeout(CLOSE_TIMEOUT, () => socket.destroy());
+  }
+
   #openConnection(): void {
     const { port = DRIVER_PORT } = this.#options;
     const socket = connectSocket({ host: this.#host, port, noDelay: true });
@@ -176,7 +217,11 @@ export class ViewerSession extends EventEmitter<SessionEvents> {
       reader: new PacketReader(),
       isEstablished: false,
       establishedTime: 0,
-      settledFragments: 0,
+      flowControl: new FlowControl(() => socket.write(encodeFlowControlAcknowledgement()), {
+        isPictureWanted: this.#isPictureWanted,
+        maximumHoldTime: this.#timings.maximumAcknowledgementHold,
+      }),
+      drawnTiles: new DrawnTiles(),
     };
     this.#connection = connection;
     this.#setDeadline(this.#timings.connectTimeout, () =>
@@ -216,6 +261,10 @@ export class ViewerSession extends EventEmitter<SessionEvents> {
   }
 
   #handleMessage(connection: Connection, message: ServerMessage): void {
+    if (message.type !== 'tile') {
+      this.#flushTiles();
+      if (connection !== this.#connection) return;
+    }
     if (message.type === 'disconnect') {
       this.#handleConnectionLoss(connection, 'rejected');
       return;
@@ -256,25 +305,34 @@ export class ViewerSession extends EventEmitter<SessionEvents> {
   }
 
   #handleTile(connection: Connection, tile: Tile | null, isFragment: boolean): void {
-    if (!tile) {
-      this.#settleTile(connection, isFragment);
+    const { flowControl, drawnTiles } = connection;
+    if (tile) this.#screen = tile.screen;
+    // A still screen arrives as many identical repeats, which need no drawing.
+    if (!tile || drawnTiles.has(tile)) {
+      flowControl.addSkippedTile(isFragment);
       return;
     }
-    this.#screen = tile.screen;
-    this.#outstandingTiles.push({ connection, isFragment });
-    this.emit('tile', tile);
+    drawnTiles.add(tile);
+    flowControl.addSentTile(isFragment);
+    this.#undrawnTileConnections.push(connection);
+    this.#waitingTiles.push(tile);
+    // One IPC message per turn costs less than one per tile, and adds no delay.
+    this.#tileFlush ??= setImmediate(() => this.#flushTiles());
   }
 
-  #settleTile(connection: Connection, isFragment: boolean): void {
-    if (isFragment) {
-      connection.settledFragments += 1;
-      if (connection.settledFragments < FRAGMENTS_PER_ACKNOWLEDGEMENT) return;
-      connection.settledFragments = 0;
-    }
-    connection.socket.write(encodeFlowControlAcknowledgement());
+  /** Runs before every other event, so that the renderer gets all events in arrival order. */
+  #flushTiles(): void {
+    clearImmediate(this.#tileFlush);
+    this.#tileFlush = undefined;
+    if (this.#waitingTiles.length === 0) return;
+    const tiles = this.#waitingTiles;
+    this.#waitingTiles = [];
+    this.emit('tiles', tiles);
   }
 
   #handleConnectionLoss(connection: Connection, reason: FailureReason): void {
+    if (connection !== this.#connection) return;
+    this.#flushTiles();
     if (connection !== this.#connection) return;
     this.#releaseConnection();
     connection.socket.destroy();
@@ -314,6 +372,7 @@ export class ViewerSession extends EventEmitter<SessionEvents> {
     const connection = this.#connection;
     this.#connection = undefined;
     clearTimeout(this.#deadline);
+    connection?.flowControl.close();
     return connection;
   }
 

@@ -2,6 +2,7 @@ import type { CursorBitmap, CursorPosition, Size, Tile } from '../shared/session
 import { containRectangle, type Point, type Rectangle, toRemotePoint } from './contain-fit';
 import { requireElement } from './elements';
 import { OrderedDrawQueue } from './ordered-draw-queue';
+import { chooseTileDecoder, type DecodeTile, type TilePicture } from './tile-decoder';
 
 const EMPTY_SCREEN: Size = { width: 0, height: 0 };
 
@@ -22,23 +23,23 @@ export class ScreenView {
   readonly #cursor = requireElement('#remote-cursor', HTMLCanvasElement);
   readonly #context = requireContext(this.canvas, { alpha: false, desynchronized: true });
   readonly #cursorContext = requireContext(this.#cursor);
-  readonly #queue: OrderedDrawQueue<Tile, ImageBitmap>;
+  readonly #queue: OrderedDrawQueue<Tile, TilePicture>;
+  #decodeTile: DecodeTile = chooseTileDecoder(false);
   #screen = EMPTY_SCREEN;
   #rectangle: Rectangle = { left: 0, top: 0, width: 0, height: 0 };
   #cursorBitmap: CursorBitmap | undefined;
   #cursorPosition: CursorPosition | undefined;
 
-  constructor(options: { onTileDone: () => void; onFirstPicture: () => void }) {
+  constructor(options: { onTilesDone: (allDrawn: boolean) => void; onFirstPicture: () => void }) {
     this.#queue = new OrderedDrawQueue({
-      // Electron copies tile data into a plain ArrayBuffer, never into a shared one.
-      decode: (tile) => createImageBitmap(new Blob([tile.jpeg as Uint8Array<ArrayBuffer>])),
-      draw: (tile, bitmap) => {
+      decode: (tile) => this.#decodeTile(tile.jpeg),
+      draw: (tile, picture) => {
         const isFirstPicture = !this.hasPicture;
-        this.#draw(tile, bitmap);
+        this.#draw(tile, picture);
         if (isFirstPicture) options.onFirstPicture();
       },
-      dispose: (bitmap) => bitmap.close(),
-      acknowledge: options.onTileDone,
+      dispose: (picture) => picture.close(),
+      finishBatch: options.onTilesDone,
       reportError: (error) => console.warn('A tile could not be drawn', error),
     });
     // Physical pixels also change when the window moves to a display with another scale factor.
@@ -55,8 +56,13 @@ export class ScreenView {
     return this.#rectangle.width > 0 ? this.#screen.width / this.#rectangle.width : 1;
   }
 
-  showTile(tile: Tile): void {
-    this.#queue.push(tile);
+  /** Set this before the tiles of a connection arrive. */
+  useVideoFrames(canDrawVideoFrames: boolean): void {
+    this.#decodeTile = chooseTileDecoder(canDrawVideoFrames);
+  }
+
+  showTiles(tiles: readonly Tile[]): void {
+    this.#queue.push(tiles);
   }
 
   toRemotePoint(point: Point): Point {
@@ -93,12 +99,13 @@ export class ScreenView {
     this.clearCursor();
   }
 
-  #draw(tile: Tile, bitmap: ImageBitmap): void {
+  #draw(tile: Tile, picture: TilePicture): void {
     const { screen, left, top, width, height } = tile;
     if (screen.width !== this.#screen.width || screen.height !== this.#screen.height) {
       this.#resizeScreen(screen);
     }
-    this.#context.drawImage(bitmap, 0, 0, width, height, left, top, width, height);
+    // The JPEG can be larger than its rectangle. Only the rectangle belongs on the canvas.
+    this.#context.drawImage(picture, 0, 0, width, height, left, top, width, height);
   }
 
   #resizeScreen({ width, height }: Size): void {

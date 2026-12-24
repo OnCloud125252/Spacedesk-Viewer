@@ -6,19 +6,36 @@ import { chooseResolution } from './requested-resolution';
 import type { SettingsStore } from './settings-store';
 import { SleepBlocker } from './sleep-blocker';
 import { ViewerSession } from './viewer-session';
+import { watchWindowVisibility } from './window-visibility';
+
+// A GPU process that crashes on each full frame would otherwise make the session reconnect for ever.
+const MINIMUM_TIME_BETWEEN_FULL_FRAME_REQUESTS = 60_000;
+
+interface TileBatch {
+  session: ViewerSession;
+  tileCount: number;
+}
 
 /** Connects one window to at most one session at a time. */
 export class SessionHost {
   readonly #window: BrowserWindow;
   readonly #store: SettingsStore;
   readonly #sleepBlocker = new SleepBlocker();
-  // The renderer can still acknowledge tiles of an earlier session after a new one starts.
-  #undrawnTileOwners: ViewerSession[] = [];
+  // The renderer can still answer for batches of an earlier session after a new one starts.
+  #unansweredBatches: TileBatch[] = [];
   #session: ViewerSession | undefined;
+  #isPictureWanted = false;
+  #mayKeepDisplayAwake = false;
+  #lastFullFrameRequestTime = Number.NEGATIVE_INFINITY;
 
   constructor(window: BrowserWindow, store: SettingsStore) {
     this.#window = window;
     this.#store = store;
+    watchWindowVisibility(window, (isVisible) => {
+      this.#isPictureWanted = isVisible;
+      this.#session?.setPictureWanted(isVisible);
+      this.#updateSleepBlocker();
+    });
   }
 
   connect(host: string): void {
@@ -34,6 +51,7 @@ export class SessionHost {
       autoReconnect: settings.autoReconnect,
     });
     this.#session = session;
+    session.setPictureWanted(this.#isPictureWanted);
 
     let mayEnterFullscreen = settings.fullscreenOnConnect;
     session.on('status', (status) => {
@@ -44,9 +62,9 @@ export class SessionHost {
       }
       this.#applyStatus(status, settings.preventSleep);
     });
-    session.on('tile', (tile) => {
-      this.#undrawnTileOwners.push(session);
-      this.#send(IPC_CHANNELS.tile, tile);
+    session.on('tiles', (tiles) => {
+      this.#unansweredBatches.push({ session, tileCount: tiles.length });
+      this.#send(IPC_CHANNELS.tiles, tiles);
     });
     session.on('screen-visible', (visible) => this.#send(IPC_CHANNELS.screenVisible, visible));
     session.on('cursor-position', (position) => this.#send(IPC_CHANNELS.cursorPosition, position));
@@ -59,24 +77,42 @@ export class SessionHost {
     this.#session = undefined;
   }
 
-  acknowledgeTile(): void {
-    this.#undrawnTileOwners.shift()?.acknowledgeTile();
+  tilesDone(allDrawn: boolean): void {
+    const batch = this.#unansweredBatches.shift();
+    batch?.session.acknowledgeTiles(batch.tileCount, allDrawn);
   }
 
   sendInput(event: InputEvent): void {
     if (this.#store.settings.inputEnabled) this.#session?.sendInput(event);
   }
 
-  /** The renderer that owed acknowledgements is gone, so nobody will draw the remaining tiles. */
+  /** The renderer that owed answers is gone, so nobody will draw the remaining tiles. */
   resetAfterRendererLoss(): void {
     this.disconnect();
-    this.#undrawnTileOwners = [];
+    this.#unansweredBatches = [];
+  }
+
+  /** The canvas lost its content with the GPU process. */
+  handleGpuProcessLoss(): void {
+    const now = performance.now();
+    if (now - this.#lastFullFrameRequestTime < MINIMUM_TIME_BETWEEN_FULL_FRAME_REQUESTS) {
+      this.#session?.forgetDrawnTiles();
+      return;
+    }
+    this.#lastFullFrameRequestTime = now;
+    this.#session?.requestFullFrame();
   }
 
   #applyStatus(status: ConnectionStatus, preventSleep: boolean): void {
     const isActive = status.state === 'connected' || status.state === 'reconnecting';
-    this.#sleepBlocker.update(preventSleep && isActive);
+    this.#mayKeepDisplayAwake = preventSleep && isActive;
+    this.#updateSleepBlocker();
     this.#send(IPC_CHANNELS.status, status);
+  }
+
+  #updateSleepBlocker(): void {
+    // Nobody looks at a picture that is not wanted, so the display may sleep.
+    this.#sleepBlocker.update(this.#mayKeepDisplayAwake && this.#isPictureWanted);
   }
 
   #send(channel: string, value: unknown): void {

@@ -1,7 +1,8 @@
-import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SettingsStore } from '../../../src/main/settings-store';
 import { DEFAULT_SETTINGS } from '../../../src/shared/settings';
 
@@ -14,11 +15,39 @@ describe('SettingsStore', () => {
     filePath = join(directory, 'nested', 'settings.json');
   });
 
+  /** `open` writes in the background. */
+  async function waitForFile(): Promise<void> {
+    await vi.waitFor(() => stat(filePath), { timeout: 2_000, interval: 2 });
+  }
+
   it('starts with the defaults and keeps the client ID across restarts', async () => {
     const first = await SettingsStore.open(filePath);
+    await waitForFile();
     const second = await SettingsStore.open(filePath);
     expect(first.settings).toEqual(DEFAULT_SETTINGS);
     expect(second.clientId).toBe(first.clientId);
+  });
+
+  it('does not write a file that has not changed', async () => {
+    await SettingsStore.open(filePath);
+    await waitForFile();
+    const before = await stat(filePath);
+    await SettingsStore.open(filePath);
+    await sleep(50);
+    // Each write replaces the file, which gives it a new inode.
+    expect((await stat(filePath)).ino).toBe(before.ino);
+  });
+
+  it('corrects a file that differs from the normalized settings', async () => {
+    const correctablePath = join(directory, 'settings.json');
+    await writeFile(correctablePath, '{"settings":{"quality":900}}');
+    const store = await SettingsStore.open(correctablePath);
+    await vi.waitFor(async () =>
+      expect(JSON.parse(await readFile(correctablePath, 'utf8'))).toEqual({
+        clientId: store.clientId,
+        settings: { ...DEFAULT_SETTINGS, quality: 100 },
+      }),
+    );
   });
 
   it('normalizes and persists saved settings', async () => {

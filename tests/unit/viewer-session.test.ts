@@ -17,6 +17,30 @@ const SCREEN = { width: 640, height: 480 };
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
 const TILE = { screen: SCREEN, left: 0, top: 0, right: 640, bottom: 480, jpeg: JPEG };
 const VISIBLE = createServerPacket(PACKET_TYPES.visibility, { 8: 1 });
+const PING = createServerPacket(PACKET_TYPES.ping);
+const BANDS = [0, 1, 2, 3].map((band) => ({
+  left: 0,
+  top: band * 120,
+  right: 640,
+  bottom: (band + 1) * 120,
+}));
+
+type Rectangle = (typeof BANDS)[number];
+
+/** A tile with a JPEG that differs for each `version`. The session does not decode it. */
+function createFragment(rectangle: Rectangle, version: number): Buffer {
+  const jpeg = Buffer.from([0xff, 0xd8, version, 0xff, 0xd9]);
+  return createTilePacket({ screen: SCREEN, ...rectangle, jpeg });
+}
+
+/** Four bands, from the top down, with one version for each band. */
+function createFrame(versions: number[]): Buffer {
+  return Buffer.concat(BANDS.map((band, index) => createFragment(band, versions[index] ?? 0)));
+}
+
+function describeTile({ left, top, jpeg }: Tile): string {
+  return `${left},${top} v${jpeg[2]}`;
+}
 
 // Only the timeout under test is short. The others must not end a test on a slow machine.
 const TIMINGS: SessionTimings = {
@@ -25,6 +49,7 @@ const TIMINGS: SessionTimings = {
   inactivityTimeout: 5_000,
   reconnectDelays: [5, 5, 5],
   stableConnectionTime: 5_000,
+  maximumAcknowledgementHold: 5_000,
 };
 
 const CONNECTING = { state: 'connecting', host: HOST };
@@ -71,15 +96,19 @@ function createSession(options: Partial<SessionOptions>, timings: Partial<Sessio
     { ...TIMINGS, ...timings },
   );
   const statuses: ConnectionStatus[] = [];
+  const batches: Tile[][] = [];
   const tiles: Tile[] = [];
   session.on('status', (status) => statuses.push(status));
-  session.on('tile', (tile) => tiles.push(tile));
+  session.on('tiles', (batch) => {
+    batches.push(batch);
+    tiles.push(...batch);
+  });
   cleanups.push(() => session.disconnect());
-  return { session, statuses, tiles };
+  return { session, statuses, batches, tiles };
 }
 
 function acknowledgeTiles(session: ViewerSession, count: number): void {
-  for (let index = 0; index < count; index++) session.acknowledgeTile();
+  session.acknowledgeTiles(count, true);
 }
 
 /** TCP keeps the order, so after this the driver has received everything sent before. */
@@ -222,7 +251,9 @@ describe('connecting', () => {
 
 describe('flow control', () => {
   it('acknowledges after 4 drawn fragments, and only then gets a new frame', async () => {
-    const driver = await startDriver();
+    const driver = await startDriver({
+      frames: [createFrame([1, 1, 1, 1]), createFrame([2, 2, 2, 2])],
+    });
     const { session, tiles } = createSession({ port: driver.port });
     session.connect();
     await waitFor(() => expect(tiles).toHaveLength(4));
@@ -246,7 +277,7 @@ describe('flow control', () => {
     await waitFor(() => expect(tiles).toHaveLength(1));
     await flush(session, driver);
     expect(driver.ackCount).toBe(0);
-    session.acknowledgeTile();
+    acknowledgeTiles(session, 1);
     await flush(session, driver);
     expect(driver.ackCount).toBe(1);
   });
@@ -254,11 +285,18 @@ describe('flow control', () => {
   it('counts tiles that cannot be drawn without emitting them', async () => {
     const driver = await startDriver({ silent: true });
     const { session, tiles } = createSession({ port: driver.port });
-    const tile = createTilePacket(TILE);
     const emptyTile = createTilePacket({ ...TILE, jpeg: new Uint8Array() });
     const rawTile = createTilePacket({ ...TILE, compression: 0 });
     driver.once('packet', () =>
-      driver.sendPacket(Buffer.concat([tile, emptyTile, rawTile, tile, VISIBLE])),
+      driver.sendPacket(
+        Buffer.concat([
+          createFragment(TILE, 1),
+          emptyTile,
+          rawTile,
+          createFragment(TILE, 2),
+          VISIBLE,
+        ]),
+      ),
     );
     session.connect();
     await once(session, 'screen-visible');
@@ -298,6 +336,301 @@ describe('flow control', () => {
     acknowledgeTiles(session, 1);
     await flush(session, driver);
     expect(driver.ackCount).toBe(1);
+  });
+});
+
+describe('batches', () => {
+  it('emits the tiles of one turn together, and keeps the order of other events', async () => {
+    const driver = await startDriver({ silent: true });
+    const { session, batches } = createSession({ port: driver.port });
+    const events: string[] = [];
+    session.on('tiles', (batch) => events.push(`tiles ${batch.map(describeTile).join(', ')}`));
+    session.on('screen-visible', () => events.push('visible'));
+    const [first, second, third] = BANDS as [Rectangle, Rectangle, Rectangle];
+    driver.once('packet', () =>
+      driver.sendPacket(
+        Buffer.concat([
+          createFragment(first, 1),
+          createFragment(second, 1),
+          VISIBLE,
+          createFragment(third, 1),
+        ]),
+      ),
+    );
+    session.connect();
+    await waitFor(() => expect(batches).toHaveLength(2));
+    expect(events).toEqual(['tiles 0,0 v1, 0,120 v1', 'visible', 'tiles 0,240 v1']);
+  });
+
+  it('emits waiting tiles before a status change', async () => {
+    const driver = await startDriver({ silent: true });
+    const { session } = createSession({ port: driver.port });
+    const events: string[] = [];
+    session.on('tiles', () => events.push('tiles'));
+    session.on('status', ({ state }) => events.push(state));
+    driver.once('packet', () =>
+      driver.sendPacket(
+        Buffer.concat([createFragment(TILE, 1), createServerPacket(PACKET_TYPES.disconnect)]),
+      ),
+    );
+    session.connect();
+    await waitFor(() => expect(events).toContain('reconnecting'));
+    expect(events.slice(0, 4)).toEqual(['connecting', 'connected', 'tiles', 'reconnecting']);
+  });
+});
+
+describe('drawn tiles', () => {
+  it('skips identical repeats, so that frames keep coming while nothing is drawn', async () => {
+    const driver = await startDriver();
+    const { session, batches } = createSession({ port: driver.port });
+    session.connect();
+    await waitFor(() => expect(batches).toHaveLength(1));
+    acknowledgeTiles(session, 4);
+    await waitFor(() => expect(driver.framesSent).toBeGreaterThanOrEqual(10));
+    expect(batches).toHaveLength(1);
+    expect(driver.ackCount).toBeGreaterThanOrEqual(9);
+  });
+
+  it.each([
+    ['first', [2, 1, 1, 1]],
+    ['last', [1, 1, 1, 2]],
+  ])(
+    'sends only the changed tile of a frame when it comes %s, and waits for it',
+    async (_position, versions) => {
+      const driver = await startDriver({
+        frames: [createFrame([1, 1, 1, 1]), createFrame(versions)],
+      });
+      const { session, batches } = createSession({ port: driver.port });
+      session.connect();
+      await waitFor(() => expect(batches).toHaveLength(1));
+      acknowledgeTiles(session, 4);
+      await waitFor(() => expect(batches).toHaveLength(2));
+      const changedBand = versions.indexOf(2);
+      expect(batches[1]?.map(describeTile)).toEqual([`0,${changedBand * 120} v2`]);
+      await flush(session, driver);
+      expect(driver.ackCount).toBe(1);
+
+      acknowledgeTiles(session, 1);
+      // The last frame repeats, and needs no drawing.
+      await waitFor(() => expect(driver.ackCount).toBeGreaterThanOrEqual(4));
+      expect(batches).toHaveLength(2);
+    },
+  );
+
+  it('sends a repeat again after an overlapping tile', async () => {
+    const smallTile = { left: 10, top: 10, right: 50, bottom: 50 };
+    const [, ...otherBands] = BANDS;
+    const frameWithSmallTile = Buffer.concat([
+      createFragment(smallTile, 7),
+      ...otherBands.map((band) => createFragment(band, 1)),
+    ]);
+    const frame = createFrame([1, 1, 1, 1]);
+    const driver = await startDriver({ frames: [frame, frameWithSmallTile, frame] });
+    const { session, batches } = createSession({ port: driver.port });
+    session.on('tiles', (batch) => acknowledgeTiles(session, batch.length));
+    session.connect();
+    await waitFor(() => expect(batches).toHaveLength(3));
+    await waitFor(() => expect(driver.framesSent).toBeGreaterThanOrEqual(6));
+    expect(batches.map((batch) => batch.map(describeTile))).toEqual([
+      ['0,0 v1', '0,120 v1', '0,240 v1', '0,360 v1'],
+      ['10,10 v7'],
+      ['0,0 v1'],
+    ]);
+  });
+
+  it('sends repeats again after a tile that was not drawn', async () => {
+    const driver = await startDriver();
+    const { session, batches } = createSession({ port: driver.port });
+    session.connect();
+    await waitFor(() => expect(batches).toHaveLength(1));
+    session.acknowledgeTiles(4, false);
+    await waitFor(() => expect(batches).toHaveLength(2));
+    expect(batches[1]).toHaveLength(4);
+    expect(driver.ackCount).toBe(1);
+
+    acknowledgeTiles(session, 4);
+    await waitFor(() => expect(driver.framesSent).toBeGreaterThanOrEqual(6));
+    expect(batches).toHaveLength(2);
+  });
+
+  it('sends a repeat again after forgetting the drawn tiles', async () => {
+    const driver = await startDriver();
+    const { session, batches } = createSession({ port: driver.port });
+    session.on('tiles', (batch) => acknowledgeTiles(session, batch.length));
+    session.connect();
+    await waitFor(() => expect(driver.framesSent).toBeGreaterThanOrEqual(3));
+    session.forgetDrawnTiles();
+    await waitFor(() => expect(batches).toHaveLength(2));
+  });
+
+  it('ignores late answers for an earlier session', async () => {
+    const driver = await startDriver({
+      frames: [createFrame([1, 1, 1, 1]), createFrame([2, 2, 2, 2])],
+    });
+    const first = createSession({ port: driver.port });
+    first.session.connect();
+    await waitFor(() => expect(first.tiles).toHaveLength(4));
+    first.session.disconnect();
+    const second = createSession({ port: driver.port });
+    second.session.connect();
+    await waitFor(() => expect(second.tiles).toHaveLength(4));
+
+    acknowledgeTiles(first.session, 4);
+    await flush(second.session, driver);
+    expect(driver.ackCount).toBe(0);
+    acknowledgeTiles(second.session, 4);
+    await waitFor(() => expect(second.tiles).toHaveLength(8));
+    expect(driver.ackCount).toBe(1);
+  });
+});
+
+describe('unwanted picture', () => {
+  it('draws the frame, holds the acknowledgement, and writes it when the picture is wanted', async () => {
+    const driver = await startDriver();
+    const { session, tiles } = createSession({ port: driver.port });
+    session.setPictureWanted(false);
+    session.connect();
+    await waitFor(() => expect(tiles).toHaveLength(4));
+    acknowledgeTiles(session, 4);
+    driver.sendPacket(PING);
+    await waitFor(() => expect(driver.receivedOfType('ping')).toHaveLength(2));
+    expect(driver.ackCount).toBe(0);
+    expect(driver.framesSent).toBe(1);
+
+    session.setPictureWanted(true);
+    await waitFor(() => expect(driver.framesSent).toBeGreaterThanOrEqual(3));
+    session.setPictureWanted(false);
+    await sleep(50);
+    const framesSent = driver.framesSent;
+    await sleep(50);
+    expect(driver.framesSent).toBe(framesSent);
+  });
+
+  it('keeps a hidden session connected for many holds, with at most one held acknowledgement', async () => {
+    const maximumAcknowledgementHold = 40;
+    const driver = await startDriver({ acknowledgementTimeout: 3 * maximumAcknowledgementHold });
+    const { session, statuses } = createSession(
+      { port: driver.port },
+      { maximumAcknowledgementHold },
+    );
+    const acknowledgementTimes: number[] = [];
+    // Each acknowledgement answers exactly one frame, so neither count may run ahead by more.
+    let mostUnansweredFrames = 0;
+    let mostExtraAcknowledgements = 0;
+    driver.on('packet', ({ type }) => {
+      if (type !== 'acknowledgement') return;
+      acknowledgementTimes.push(performance.now());
+      mostUnansweredFrames = Math.max(mostUnansweredFrames, driver.framesSent - driver.ackCount);
+      mostExtraAcknowledgements = Math.max(
+        mostExtraAcknowledgements,
+        driver.ackCount - driver.framesSent,
+      );
+    });
+    session.on('tiles', (batch) => acknowledgeTiles(session, batch.length));
+    session.setPictureWanted(false);
+    session.connect();
+    await waitFor(() => expect(driver.ackCount).toBeGreaterThanOrEqual(12));
+
+    expect(driver.acknowledgementTimeOutCount).toBe(0);
+    expect(driver.connectionCount).toBe(1);
+    expect(statuses).toEqual([CONNECTING, CONNECTED]);
+    expect(mostUnansweredFrames).toBeLessThanOrEqual(1);
+    expect(mostExtraAcknowledgements).toBe(0);
+    const gaps = acknowledgementTimes
+      .slice(1)
+      .map((time, index) => time - (acknowledgementTimes[index] ?? 0));
+    expect(Math.min(...gaps)).toBeGreaterThanOrEqual(maximumAcknowledgementHold - 5);
+  });
+
+  it('lets the mock driver stop after 10 time-outs when a hold has no limit', async () => {
+    const driver = await startDriver({ acknowledgementTimeout: 10 });
+    const { session } = createSession({ port: driver.port });
+    session.on('tiles', (batch) => acknowledgeTiles(session, batch.length));
+    session.setPictureWanted(false);
+    session.connect();
+    await waitFor(() => expect(driver.acknowledgementTimeOutCount).toBe(10));
+    await sleep(40);
+    expect(driver.framesSent).toBe(10);
+    expect(driver.ackCount).toBe(0);
+  });
+
+  it('writes a held acknowledgement at once when the picture is wanted again', async () => {
+    const driver = await startDriver();
+    const { session, tiles } = createSession(
+      { port: driver.port },
+      { maximumAcknowledgementHold: 1_000 },
+    );
+    session.setPictureWanted(false);
+    session.connect();
+    await waitFor(() => expect(tiles).toHaveLength(4));
+    acknowledgeTiles(session, 4);
+    await flush(session, driver);
+    expect(driver.ackCount).toBe(0);
+    const startTime = performance.now();
+    session.setPictureWanted(true);
+    await waitFor(() => expect(driver.ackCount).toBeGreaterThanOrEqual(1));
+    expect(performance.now() - startTime).toBeLessThan(500);
+  });
+
+  it('disconnects while an acknowledgement is held', async () => {
+    const driver = await startDriver();
+    const { session, statuses, tiles } = createSession({ port: driver.port });
+    session.setPictureWanted(false);
+    session.connect();
+    await waitFor(() => expect(tiles).toHaveLength(4));
+    acknowledgeTiles(session, 4);
+    session.disconnect();
+    await waitFor(() => expect(driver.receivedOfType('disconnect')).toHaveLength(1));
+    session.setPictureWanted(true);
+    await sleep(20);
+    expect(driver.ackCount).toBe(0);
+    expect(statuses.at(-1)).toEqual(IDLE);
+  });
+
+  it('drops a held acknowledgement with its connection, and draws the first frame of the next', async () => {
+    const driver = await startDriver({
+      frames: [createFrame([1, 1, 1, 1]), createFrame([2, 2, 2, 2])],
+    });
+    const { session, tiles } = createSession({ port: driver.port });
+    session.setPictureWanted(false);
+    session.connect();
+    await waitFor(() => expect(tiles).toHaveLength(4));
+    acknowledgeTiles(session, 4);
+    await flush(session, driver);
+    driver.dropConnections();
+    await waitFor(() => expect(tiles).toHaveLength(8));
+    acknowledgeTiles(session, 4);
+    await flush(session, driver);
+    expect(driver.ackCount).toBe(0);
+
+    session.setPictureWanted(true);
+    await waitFor(() => expect(tiles).toHaveLength(12));
+    await flush(session, driver);
+    expect(driver.ackCount).toBe(1);
+  });
+});
+
+describe('full frame', () => {
+  it('reconnects, so that the driver sends the whole frame again', async () => {
+    const driver = await startDriver();
+    const { session, statuses, batches } = createSession({ port: driver.port });
+    session.on('tiles', (batch) => acknowledgeTiles(session, batch.length));
+    session.connect();
+    await waitFor(() => expect(driver.framesSent).toBeGreaterThanOrEqual(3));
+    session.requestFullFrame();
+    await waitFor(() => expect(batches).toHaveLength(2));
+    expect(batches[1]).toHaveLength(4);
+    expect(driver.connectionCount).toBe(2);
+    expect(driver.receivedOfType('disconnect')).toHaveLength(1);
+    expect(statuses).toEqual([CONNECTING, CONNECTED, CONNECTED]);
+  });
+
+  it('does nothing without an established connection', () => {
+    simulateConnection(() => {});
+    const { session } = createSession({});
+    session.connect();
+    session.requestFullFrame();
+    expect(Socket.prototype.connect).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -556,7 +889,7 @@ describe('disconnect', () => {
     await waitFor(() => expect(tiles).toHaveLength(4));
     session.disconnect();
     session.disconnect();
-    session.acknowledgeTile();
+    acknowledgeTiles(session, 1);
     session.sendInput({ type: 'mouse-wheel', delta: 120 });
     await waitFor(() => expect(driver.receivedOfType('disconnect')).toHaveLength(1));
     await sleep(20);
@@ -637,14 +970,18 @@ describe('disconnect', () => {
     expect(tiles).toHaveLength(0);
   });
 
-  it('delivers nothing more after a disconnect in a tile listener', async () => {
-    const driver = await startDriver();
-    const { session, tiles } = createSession({ port: driver.port });
-    session.on('tile', () => session.disconnect());
+  it('delivers nothing more after a disconnect in a tiles listener', async () => {
+    const driver = await startDriver({ silent: true });
+    const { session, statuses, batches } = createSession({ port: driver.port });
+    session.on('tiles', () => session.disconnect());
+    driver.once('packet', () =>
+      driver.sendPacket(Buffer.concat([createFragment(TILE, 1), VISIBLE, createFragment(TILE, 2)])),
+    );
     session.connect();
     await waitFor(() => expect(driver.receivedOfType('disconnect')).toHaveLength(1));
     await sleep(20);
-    expect(tiles).toHaveLength(1);
+    expect(batches).toHaveLength(1);
+    expect(statuses).toEqual([CONNECTING, CONNECTED, IDLE]);
   });
 
   it('closes the socket when the driver never does', async () => {

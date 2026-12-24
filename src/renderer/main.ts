@@ -28,7 +28,7 @@ const settingsForm = new SettingsForm(viewer);
 const statusPanel = new StatusPanel();
 const toolbar = new Toolbar();
 const screenView = new ScreenView({
-  onTileDone: () => viewer.tileDrawn(),
+  onTilesDone: (allDrawn) => viewer.tilesDone(allDrawn),
   onFirstPicture: () => updateScreenMessage(),
 });
 const inputController = new InputController({
@@ -118,8 +118,13 @@ async function connect(): Promise<void> {
     return;
   }
   showHostError('');
-  // The main process reads the stored settings, so the last change must arrive first.
-  await settingsForm.save();
+  // The main process reads the stored settings, so the last change must arrive first. The answer
+  // about video frames arrives before the connection starts, so it cannot delay any tile.
+  const [, canDrawVideoFrames] = await Promise.all([
+    settingsForm.save(),
+    viewer.canDrawVideoFrames(),
+  ]);
+  screenView.useVideoFrames(canDrawVideoFrames);
   await viewer.connect(host);
 }
 
@@ -149,9 +154,9 @@ window.addEventListener('keydown', (event) => {
 });
 
 viewer.onStatus(applyStatus);
-viewer.onTile((tile) => {
+viewer.onTiles((tiles) => {
   setRemoteScreenOn(true);
-  screenView.showTile(tile);
+  screenView.showTiles(tiles);
 });
 viewer.onScreenVisible(setRemoteScreenOn);
 viewer.onCursorPosition((position) => screenView.setCursorPosition(position));

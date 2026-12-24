@@ -1,9 +1,11 @@
 import { join } from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme } from 'electron';
 import { IPC_CHANNELS } from '../shared/viewer-api';
+import { appendCommandLineSwitches } from './command-line-switches';
 import { parseInputEvent } from './parse-input-event';
 import { SessionHost } from './session-host';
 import { SettingsStore } from './settings-store';
+import { canDrawVideoFrames } from './video-frame-support';
 
 let mainWindow: BrowserWindow | undefined;
 let sessionHost: SessionHost | undefined;
@@ -65,7 +67,12 @@ function registerIpcHandlers(store: SettingsStore): void {
     sessionHost?.connect(String(host)),
   );
   ipcMain.handle(IPC_CHANNELS.disconnect, () => sessionHost?.disconnect());
-  ipcMain.on(IPC_CHANNELS.tileDrawn, () => sessionHost?.acknowledgeTile());
+  ipcMain.on(IPC_CHANNELS.tilesDone, (_event, allDrawn: unknown) =>
+    sessionHost?.tilesDone(allDrawn === true),
+  );
+  ipcMain.handle(IPC_CHANNELS.canDrawVideoFrames, () =>
+    canDrawVideoFrames(app.getGPUFeatureStatus()),
+  );
   ipcMain.on(IPC_CHANNELS.input, (_event, value: unknown) => {
     const input = parseInputEvent(value);
     if (input) sessionHost?.sendInput(input);
@@ -84,6 +91,7 @@ function setApplicationMenu(): void {
 }
 
 async function start(): Promise<void> {
+  appendCommandLineSwitches();
   await app.whenReady();
   nativeTheme.themeSource = 'dark';
   const store = await SettingsStore.open(join(app.getPath('userData'), 'settings.json'));
@@ -92,6 +100,10 @@ async function start(): Promise<void> {
   createWindow(store);
   app.on('activate', () => {
     if (!mainWindow) createWindow(store);
+  });
+  // Any exit of the GPU process loses the textures, and with them the picture on the canvas.
+  app.on('child-process-gone', (_event, details) => {
+    if (details.type === 'GPU') sessionHost?.handleGpuProcessLoss();
   });
 }
 

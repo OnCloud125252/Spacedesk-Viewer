@@ -1,10 +1,28 @@
 import { type ElectronApplication, expect, type Page, test } from '@playwright/test';
 import { DRIVER_PORT } from '../../src/main/protocol/constants.ts';
 import { fitToDriverLimits } from '../../src/main/requested-resolution.ts';
-import { MockDriver } from '../support/mock-driver.ts';
-import { connect, createProfile, launchViewer, readPixel } from './launch-viewer.ts';
+import { MockDriver, type MockDriverOptions } from '../support/mock-driver.ts';
+import type { Color } from '../support/two-color-jpeg.ts';
+import {
+  connect,
+  createProfile,
+  launchViewer,
+  readPixel,
+  readQuarterColors,
+} from './launch-viewer.ts';
+import { createQuarterFrame, type QuarterColors } from './quarter-frame.ts';
 
 const HOST = '127.0.0.1';
+const RED: Color = [255, 0, 0];
+const LIME: Color = [0, 255, 0];
+const BLUE: Color = [0, 0, 255];
+const WHITE: Color = [255, 255, 255];
+/** The quarters of the picture that the mock driver sends by default. */
+const TEST_PATTERN: QuarterColors = [RED, LIME, BLUE, WHITE];
+
+function roundColors(colors: QuarterColors): number[][] {
+  return colors.map((color) => color.map((channel) => Math.round(channel / 255)));
+}
 
 let driver: MockDriver;
 let profile: string;
@@ -22,6 +40,21 @@ test.afterEach(async () => {
   await application.close();
   await driver.stop();
 });
+
+async function replaceDriver(options: MockDriverOptions): Promise<void> {
+  await driver.stop();
+  driver = new MockDriver({ port: DRIVER_PORT, ...options });
+  await driver.start();
+}
+
+function setWindowShown(isShown: boolean): Promise<void> {
+  return application.evaluate(({ BrowserWindow }, shown) => {
+    const window = BrowserWindow.getAllWindows()[0];
+    // A window that takes the focus would disturb whoever uses the computer during the tests.
+    if (shown) window?.showInactive();
+    else window?.hide();
+  }, isShown);
+}
 
 function expectState(state: string): Promise<void> {
   return expect(page.locator('body')).toHaveAttribute('data-state', state, { timeout: 15_000 });
@@ -64,15 +97,45 @@ test('shows the remote screen in the requested format and keeps the frames comin
   expect(driver.receivedOfType('identification')).toMatchObject([
     { resolution: { width: 1500, height: 1000 }, quality: 70, frameRate: 30 },
   ]);
-  const near = (color: number[]) => color.map((channel) => Math.round(channel / 255));
-  expect(near(await readPixel(page, 0.25, 0.25))).toEqual([1, 0, 0]);
-  expect(near(await readPixel(page, 0.75, 0.25))).toEqual([0, 1, 0]);
-  expect(near(await readPixel(page, 0.25, 0.75))).toEqual([0, 0, 1]);
-  expect(near(await readPixel(page, 0.75, 0.75))).toEqual([1, 1, 1]);
+  expect(await readQuarterColors(page)).toEqual(roundColors(TEST_PATTERN));
 
   const framesBefore = driver.framesSent;
   await expect.poll(() => driver.framesSent).toBeGreaterThan(framesBefore + 30);
   expect(driver.framesSent - driver.ackCount).toBeLessThanOrEqual(1);
+});
+
+test('keeps updating the picture after many identical frames', async () => {
+  const identicalFrameCount = 60;
+  const screen = { width: 1280, height: 720 };
+  const changedPicture: QuarterColors = [WHITE, BLUE, LIME, RED];
+  const identicalFrame = createQuarterFrame(screen, TEST_PATTERN);
+  await replaceDriver({
+    frames: [
+      ...Array.from({ length: identicalFrameCount }, () => identicalFrame),
+      createQuarterFrame(screen, changedPicture),
+    ],
+  });
+  await useCustomResolution(screen.width, screen.height);
+  await connectToDriver();
+
+  await expect.poll(() => driver.framesSent).toBeGreaterThan(identicalFrameCount + 10);
+  expect(await readQuarterColors(page)).toEqual(roundColors(changedPicture));
+  expect(driver.framesSent - driver.ackCount).toBeLessThanOrEqual(1);
+});
+
+test('stops the frames while the window is hidden and resumes with a correct picture', async () => {
+  await connectToDriver();
+  await setWindowShown(false);
+  // A frame can still be on its way when the window hides.
+  await page.waitForTimeout(300);
+  const framesWhileHidden = driver.framesSent;
+  await page.waitForTimeout(1_500);
+  // The main process may let one frame through, so that the driver keeps the connection.
+  expect(driver.framesSent).toBeLessThanOrEqual(framesWhileHidden + 1);
+
+  await setWindowShown(true);
+  await expect.poll(() => driver.framesSent).toBeGreaterThan(framesWhileHidden + 30);
+  expect(await readQuarterColors(page)).toEqual(roundColors(TEST_PATTERN));
 });
 
 test('requests the physical size of the display by default', async () => {

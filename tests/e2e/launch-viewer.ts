@@ -24,6 +24,21 @@ export async function connect(page: Page, host: string): Promise<void> {
   await page.getByTestId('connect-button').click();
 }
 
+/** Reads the center of each screen quarter, rounded to 0 or 1 for each channel. */
+export function readQuarterColors(page: Page): Promise<number[][]> {
+  const centers = [
+    [0.25, 0.25],
+    [0.75, 0.25],
+    [0.25, 0.75],
+    [0.75, 0.75],
+  ] as const;
+  return Promise.all(
+    centers.map(async ([x, y]) =>
+      (await readPixel(page, x, y)).map((channel) => Math.round(channel / 255)),
+    ),
+  );
+}
+
 /** Reads one canvas pixel. The position is relative: 0 is left or top, 1 is right or bottom. */
 export function readPixel(page: Page, x: number, y: number): Promise<number[]> {
   return page.getByTestId('screen-canvas').evaluate(
