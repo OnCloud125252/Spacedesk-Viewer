@@ -88,3 +88,8 @@ typings/
 
 # Electron-Forge
 out/
+
+# Build and test output
+dist
+test-results
+playwright-report
