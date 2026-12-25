@@ -3,7 +3,7 @@
   "desktopName": "spacedesk-viewer.desktop",
   "productName": "Viewer for spacedesk (Unofficial)",
   "version": "2.0.0",
-  "description": "Unofficial desktop viewer for the spacedesk Windows driver",
+  "description": "Use a Windows, macOS or Linux computer as an extra screen for a Windows PC that runs spacedesk.",
   "private": true,
   "type": "module",
   "main": "out/main/index.js",
