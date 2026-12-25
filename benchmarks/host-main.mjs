@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
-import { app, BrowserWindow, screen } from 'electron';
+import { app, BrowserWindow, powerMonitor, screen } from 'electron';
 
 const { BENCHMARK_CHECKOUT: checkout, BENCHMARK_SPAWN_TIME: spawnTime } = process.env;
 const run = promisify(execFile);
@@ -77,7 +77,7 @@ process.on('message', async ({ id, command, argument }) => {
          document.querySelector('#connect-form').requestSubmit();`,
       ),
     evaluate: () => window.webContents.executeJavaScript(argument),
-    minimize: async () => window.minimize(),
+    canBeSeen: async () => window.isVisible() && powerMonitor.getSystemIdleState(1) !== 'locked',
     hide: async () => window.hide(),
     restore: async () => window.showInactive(),
     quit: async () => app.quit(),

@@ -91,6 +91,13 @@ function percentile(values: number[], share: number): number {
   return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * share))] ?? 0;
 }
 
+/** The app slows down on purpose when nobody can see it, so such a run measures nothing. */
+async function requireVisibleWindow(app: RunningApp): Promise<void> {
+  if (await app.ask<boolean>('canBeSeen')) return;
+  await app.quit();
+  throw new Error('The window cannot be seen: unlock the screen, wake it up, and run again');
+}
+
 async function measureCpu(
   app: RunningApp,
 ): Promise<{ percent: number; seconds: number; byType: Result }> {
@@ -125,6 +132,7 @@ async function runOnce(checkout: string): Promise<{ result: Result; details: unk
   const app = new RunningApp(checkout);
   await app.loaded;
   await delay(3000);
+  await requireVisibleWindow(app);
 
   const start = await app.ask<Sample>('sample');
   const paint = await app.ask<number>(
@@ -155,6 +163,7 @@ async function runOnce(checkout: string): Promise<{ result: Result; details: unk
     await delay(1500);
     driver.play(frames, framesPerSecond);
     const cpu = await measureCpu(app);
+    await requireVisibleWindow(app);
     const { frames: count, seconds, latencies } = driver.statistics();
     result[`${name}: frames per second`] = count / seconds;
     if (framesPerSecond > 0) result[`${name}: CPU (%)`] = cpu.percent;
@@ -176,8 +185,8 @@ async function runOnce(checkout: string): Promise<{ result: Result; details: unk
   await play('retina video 60 fps', createVideo(RETINA), 60);
   await play('retina video maximum', createVideo(RETINA), 0);
 
-  // Chromium drops unused GPU resources after about 25 seconds.
-  await delay(30_000);
+  // Chromium drops unused GPU resources after a few seconds.
+  await delay(10_000);
   const stillMemory = await readMemory(app);
   result['connected, still picture: memory (MB)'] = stillMemory.total;
   details.stillMemory = stillMemory.byType;
@@ -186,10 +195,19 @@ async function runOnce(checkout: string): Promise<{ result: Result; details: unk
   await app.ask('hide');
   await delay(1500);
   result['hidden window, 1080p video: CPU (%)'] = (await measureCpu(app)).percent;
-  const hiddenMemory = await readMemory(app);
-  result['hidden window: memory (MB)'] = hiddenMemory.total;
+  // The memory swings with each of the rare frames, so one sample could hit a peak.
+  const hiddenMemory: number[] = [];
+  for (let count = 0; count < 9; count++) {
+    await delay(1_100);
+    hiddenMemory.push((await readMemory(app)).total);
+  }
+  result['hidden window: memory (MB)'] = percentile(hiddenMemory, 0.5);
   await app.ask('restore');
   driver.pause();
+
+  await app.ask('evaluate', `document.querySelector('#disconnect-button').click()`);
+  await delay(10_000);
+  result['after disconnect: memory (MB)'] = (await readMemory(app)).total;
 
   await app.quit();
   driver.stop();

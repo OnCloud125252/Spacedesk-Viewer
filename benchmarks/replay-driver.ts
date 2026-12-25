@@ -3,6 +3,9 @@ import { createServer, type Socket } from 'node:net';
 import { DRIVER_PORT, HEADER_LENGTH, PACKET_TYPES } from '../src/main/protocol/constants.ts';
 import { createServerPacket } from '../tests/support/server-packets.ts';
 
+// Like the real driver. Without pings, the viewer reconnects after 30 seconds.
+const PING_INTERVAL = 7_000;
+
 /** One frame is the packets of four fragments. */
 export type Frame = Buffer;
 
@@ -72,6 +75,11 @@ export class ReplayDriver {
     this.#isAwaitingAcknowledgement = false;
     socket.setNoDelay(true);
     socket.on('error', () => {});
+    const ping = setInterval(
+      () => socket.write(createServerPacket(PACKET_TYPES.ping)),
+      PING_INTERVAL,
+    );
+    socket.on('close', () => clearInterval(ping));
     let pending = Buffer.alloc(0);
     socket.on('data', (chunk) => {
       pending = Buffer.concat([pending, chunk as Buffer]);

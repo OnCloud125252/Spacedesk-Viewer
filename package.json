@@ -21,6 +21,7 @@
     "format": "biome check --write .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "benchmark": "electron-vite build && node benchmarks/run.ts run",
     "test:e2e": "electron-vite build && playwright test"
   },
   "devDependencies": {
