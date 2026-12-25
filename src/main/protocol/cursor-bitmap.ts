@@ -4,6 +4,8 @@ import type { Packet } from './packet-reader.ts';
 const CURSOR_FORMATS = { monochrome: 1, color: 2, maskedColor: 4 } as const;
 const BYTES_PER_PIXEL = 4;
 const OPAQUE = 0xff;
+/** Far above the largest Windows pointer. Millions of tiny rows would use all memory. */
+const MAXIMUM_DIMENSION = 1024;
 
 /** Returns `undefined` for a broken bitmap or an unknown format. */
 export function decodeCursorBitmap({ header, payload }: Packet): CursorBitmap | undefined {
@@ -12,12 +14,14 @@ export function decodeCursorBitmap({ header, payload }: Packet): CursorBitmap | 
   const pitch = header.readInt32LE(16);
   const format = header.readInt32LE(28);
   const rowLength = width * BYTES_PER_PIXEL;
-  const isComplete =
+  const isValid =
     width > 0 &&
     height > 0 &&
+    width <= MAXIMUM_DIMENSION &&
+    height <= MAXIMUM_DIMENSION &&
     pitch >= rowLength &&
     payload.length >= pitch * (height - 1) + rowLength;
-  if (!isComplete) return undefined;
+  if (!isValid) return undefined;
 
   const rows = Array.from({ length: height }, (_, row) =>
     payload.subarray(row * pitch, row * pitch + rowLength),

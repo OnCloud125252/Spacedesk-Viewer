@@ -40,12 +40,11 @@ export class PressedKeys {
 
   keyUp(code: string): KeyChange[] {
     if (this.#isMacCapsLock(code)) return fullStroke(code);
-    if (!this.#codes.has(code)) {
-      // Windows reports only the release of Print Screen.
-      return code === 'PrintScreen' ? fullStroke(code) : [];
-    }
-    const released = [code];
-    // macOS does not report the release of other keys while Meta is held.
+    // Windows reports only the release of Print Screen.
+    if (code === 'PrintScreen' && !this.#codes.has(code)) return fullStroke(code);
+    const released = this.#codes.has(code) ? [code] : [];
+    // macOS does not report the release of other keys while Meta is held, even when Meta went down
+    // before the capture started.
     if (this.#isMac && META_CODE.test(code)) {
       const stuckCodes = [...this.#codes].filter((pressed) => !MODIFIER_CODE.test(pressed));
       released.unshift(...stuckCodes);
@@ -55,7 +54,8 @@ export class PressedKeys {
   }
 
   releaseAll(): KeyChange[] {
-    const released = [...this.#codes];
+    // Modifiers went down first, so they go up last.
+    const released = [...this.#codes].reverse();
     this.#codes.clear();
     return toReleases(released);
   }

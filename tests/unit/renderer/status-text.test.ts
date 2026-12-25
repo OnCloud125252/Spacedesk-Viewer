@@ -20,6 +20,19 @@ describe('describeStatus', () => {
     expect(describeStatus({ state: 'connected', host: HOST })).toBeUndefined();
   });
 
+  it('names the host while connecting', () => {
+    expect(describeStatus({ state: 'connecting', host: HOST })?.title).toBe(
+      `Connecting to ${HOST}`,
+    );
+  });
+
+  it('tells a lost connection from one that never worked', () => {
+    const titleOf = (reason: FailureReason) =>
+      describeStatus({ state: 'failed', host: HOST, reason })?.title;
+    expect(titleOf('connection-lost')).toBe(`Lost the connection to ${HOST}`);
+    expect(titleOf('refused')).toBe(`Could not connect to ${HOST}`);
+  });
+
   it('counts the reconnection attempts', () => {
     expect(
       describeStatus({ state: 'reconnecting', host: HOST, attempt: 2, maximumAttempts: 5 }),

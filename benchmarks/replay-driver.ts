@@ -35,10 +35,12 @@ export class ReplayDriver {
     await once(this.#server, 'listening');
   }
 
-  stop(): void {
+  async stop(): Promise<void> {
     this.pause();
-    this.#socket?.destroy();
+    const closed = once(this.#server, 'close');
     this.#server.close();
+    this.#socket?.destroy();
+    await closed;
   }
 
   identified(): Promise<void> {

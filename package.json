@@ -13,7 +13,7 @@
   "repository": "github:OnCloud125252/Spacedesk-Viewer",
   "packageManager": "pnpm@12.18.0",
   "engines": {
-    "node": ">=22.12.0"
+    "node": ">=22.18.0"
   },
   "scripts": {
     "dev": "electron-vite dev",

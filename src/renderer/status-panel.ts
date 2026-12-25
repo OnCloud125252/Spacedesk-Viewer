@@ -15,6 +15,7 @@ export class StatusPanel {
     const text = describeStatus(status);
     const isFailed = status.state === 'failed';
     const wasActive = 'active' in this.#overlay.dataset;
+    const wasFailed = !this.#failedActions.hidden;
     this.#overlay.toggleAttribute('data-active', text !== undefined);
     this.#title.textContent = text?.title ?? '';
     this.#detail.textContent = text?.detail ?? '';
@@ -22,6 +23,7 @@ export class StatusPanel {
     this.#pendingActions.hidden = !text || isFailed;
     this.#failedActions.hidden = !isFailed;
     // The panel gets the focus, not a button: a key that is still held must not press it.
-    if (text && (!wasActive || isFailed)) this.#overlay.focus();
+    // After a failure, the button that had the focus is hidden.
+    if (text && (!wasActive || isFailed || wasFailed)) this.#overlay.focus();
   }
 }

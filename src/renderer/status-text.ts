@@ -8,7 +8,7 @@ export interface StatusText {
 const FAILURE_ADVICE: Record<FailureReason, string> = {
   'invalid-host': 'Check that the address is an IP address or a computer name, like 192.168.1.10.',
   'host-not-found': 'Check the spelling, or use the IP address of the primary PC instead.',
-  refused: 'Check that the spacedesk driver is installed and turned on, on the primary PC.',
+  refused: 'Check that the primary PC has the spacedesk driver, and that the driver is turned on.',
   unreachable: 'Check that this computer and the primary PC are on the same network.',
   timeout: 'Check that the primary PC is on and that its firewall allows spacedesk.',
   rejected: 'Check the spacedesk settings on the primary PC, because it refused this viewer.',

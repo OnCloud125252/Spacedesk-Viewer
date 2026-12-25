@@ -16,7 +16,7 @@ export function chooseResolution(
   display: { size: Size; scaleFactor: number },
 ): Size {
   if (settings.resolutionMode === 'custom') {
-    return { width: settings.customWidth, height: settings.customHeight };
+    return fitToDriverLimits({ width: settings.customWidth, height: settings.customHeight });
   }
   return fitToDriverLimits({
     width: display.size.width * display.scaleFactor,

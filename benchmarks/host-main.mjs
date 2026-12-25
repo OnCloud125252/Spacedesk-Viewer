@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
-import { app, BrowserWindow, screen } from 'electron';
+import { app, BrowserWindow, powerMonitor, screen } from 'electron';
 
 const { BENCHMARK_CHECKOUT: checkout, BENCHMARK_SPAWN_TIME: spawnTime } = process.env;
 const run = promisify(execFile);
@@ -83,7 +83,8 @@ process.on('message', async ({ id, command, argument }) => {
          document.querySelector('#connect-form').requestSubmit();`,
       ),
     evaluate: () => window.webContents.executeJavaScript(argument),
-    canBeSeen: async () => isShown,
+    // Windows does not emit `hide` for a locked screen.
+    canBeSeen: async () => isShown && powerMonitor.getSystemIdleState(1) !== 'locked',
     hide: async () => window.hide(),
     restore: async () => window.showInactive(),
     quit: async () => app.quit(),
@@ -91,4 +92,10 @@ process.on('message', async ({ id, command, argument }) => {
   process.send?.({ type: 'answer', id, value: await answers[command]() });
 });
 
-await import(pathToFileURL(join(checkout, 'out/main/index.js')).href);
+try {
+  await import(pathToFileURL(join(checkout, 'out/main/index.js')).href);
+} catch (error) {
+  // Electron would stay open with an error dialog.
+  console.error(error);
+  app.exit(1);
+}

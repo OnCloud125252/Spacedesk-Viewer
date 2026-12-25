@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Size } from '../src/shared/session-types.ts';
@@ -17,7 +17,9 @@ function encodeRegion(name: string, source: string[], screen: Size, crop: string
     `${name}-${screen.width}x${screen.height}-${crop.replaceAll(':', '_')}`,
   );
   if (!existsSync(directory)) {
-    mkdirSync(directory, { recursive: true });
+    mkdirSync(CACHE, { recursive: true });
+    // A failed encoding must not leave an incomplete directory for the next run.
+    const incomplete = mkdtempSync(join(CACHE, 'incomplete-'));
     execFileSync('ffmpeg', [
       '-loglevel',
       'error',
@@ -30,8 +32,9 @@ function encodeRegion(name: string, source: string[], screen: Size, crop: string
       'yuvj420p',
       '-q:v',
       '5',
-      join(directory, '%03d.jpg'),
+      join(incomplete, '%03d.jpg'),
     ]);
+    renameSync(incomplete, directory);
   }
   return readdirSync(directory)
     .sort()

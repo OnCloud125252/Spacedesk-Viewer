@@ -20,7 +20,13 @@ describe('chooseResolution', () => {
     expect(chooseResolution(display, screen)).toEqual({ width: 1920, height: 1080 });
   });
 
-  it('uses the custom size as it is', () => {
+  it('rounds an odd custom size to an even one', () => {
+    const screen = { size: { width: 800, height: 600 }, scaleFactor: 1 };
+    const odd = { ...custom, customWidth: 1501, customHeight: 999 };
+    expect(chooseResolution(odd, screen)).toEqual({ width: 1502, height: 1000 });
+  });
+
+  it('uses an even custom size as it is', () => {
     const screen = { size: { width: 800, height: 600 }, scaleFactor: 1 };
     expect(chooseResolution(custom, screen)).toEqual({ width: 1500, height: 1000 });
   });

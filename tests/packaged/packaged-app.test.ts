@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { type Browser, chromium, expect, test } from '@playwright/test';
+import { type Browser, chromium, expect, type Page, test } from '@playwright/test';
 import { DRIVER_PORT } from '../../src/main/protocol/constants.ts';
 import { connect, createProfile, readQuarterColors } from '../e2e/launch-viewer.ts';
 import { MockDriver } from '../support/mock-driver.ts';
@@ -32,10 +32,11 @@ test.afterEach(async () => {
 
 test('the installed app connects and shows the picture', async () => {
   await expect(async () => {
-    browser = await chromium.connectOverCDP(`http://127.0.0.1:${DEBUGGING_PORT}`);
+    browser ??= await chromium.connectOverCDP(`http://127.0.0.1:${DEBUGGING_PORT}`);
+    // The debugging port opens before the app creates its window.
+    expect(browser.contexts()[0]?.pages()).toHaveLength(1);
   }).toPass({ timeout: 45_000 });
-  const page = browser?.contexts()[0]?.pages()[0];
-  if (!page) throw new Error('The app has no window');
+  const page = browser?.contexts()[0]?.pages()[0] as Page;
 
   await connect(page, '127.0.0.1');
   await expect(page.locator('body')).toHaveAttribute('data-state', 'connected');

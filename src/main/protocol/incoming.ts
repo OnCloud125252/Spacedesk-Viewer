@@ -3,6 +3,9 @@ import { JPEG_COMPRESSION, PACKET_TYPES } from './constants.ts';
 import { decodeCursorBitmap } from './cursor-bitmap.ts';
 import { type Packet, ProtocolError } from './packet-reader.ts';
 
+/** Twice the largest size that the driver supports. A larger canvas could use all memory. */
+const MAXIMUM_SCREEN_DIMENSION = 8192;
+
 export type ServerMessage =
   | { type: 'ping'; reply: Buffer }
   /** `tile` is null when there is nothing to draw. Flow control still counts it. */
@@ -54,16 +57,18 @@ function decodeTile({ header, payload }: Packet): Tile | null {
   const top = header.readInt32LE(28);
   const right = header.readInt32LE(32);
   const bottom = header.readInt32LE(36);
-  const isInsideScreen =
+  const isValid =
     left >= 0 &&
     top >= 0 &&
     right > left &&
     bottom > top &&
     right <= screen.width &&
-    bottom <= screen.height;
-  if (!isInsideScreen) {
+    bottom <= screen.height &&
+    screen.width <= MAXIMUM_SCREEN_DIMENSION &&
+    screen.height <= MAXIMUM_SCREEN_DIMENSION;
+  if (!isValid) {
     throw new ProtocolError(
-      `Tile ${left},${top},${right},${bottom} does not fit a ${screen.width}x${screen.height} screen`,
+      `Invalid tile ${left},${top},${right},${bottom} on a ${screen.width}x${screen.height} screen`,
     );
   }
   return { screen, left, top, width: right - left, height: bottom - top, jpeg: payload };

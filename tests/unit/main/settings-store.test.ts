@@ -64,7 +64,7 @@ describe('SettingsStore', () => {
       await writeFile(damagedPath, text);
       const store = await SettingsStore.open(damagedPath);
       expect(store.settings).toEqual(DEFAULT_SETTINGS);
-      expect(store.clientId).toMatch(/^[0-9a-f-]{36}$/);
+      expect(store.clientId).toMatch(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
     },
   );
 

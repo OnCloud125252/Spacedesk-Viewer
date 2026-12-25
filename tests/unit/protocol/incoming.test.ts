@@ -57,6 +57,8 @@ describe('decodeServerPacket', () => {
     ['a right edge outside the screen', { right: 1921 }],
     ['a bottom edge outside the screen', { bottom: 1081 }],
     ['an empty screen', { screen: { width: 0, height: 0 } }],
+    ['a screen that is too wide', { screen: { width: 8193, height: 1080 } }],
+    ['a screen that is too high', { screen: { width: 1920, height: 8193 } }],
   ])('rejects a tile with %s', (_name, change) => {
     expect(() => decode(createTilePacket({ ...TILE, ...change }))).toThrow(ProtocolError);
   });
@@ -137,6 +139,12 @@ describe('decodeServerPacket', () => {
   ])('ignores a cursor with %s', (_name, change) => {
     const fields = { 8: 1, 12: 2, 16: 4, 28: 2, ...change };
     expect(decode(createServerPacket(5, fields, Buffer.alloc(8)))).toBeUndefined();
+  });
+
+  it('ignores a cursor that is too large, although its data is complete', () => {
+    const height = 1025;
+    const fields = { 8: 1, 12: height, 16: 4, 28: 2 };
+    expect(decode(createServerPacket(5, fields, Buffer.alloc(4 * height)))).toBeUndefined();
   });
 
   it('decodes a disconnect', () => {

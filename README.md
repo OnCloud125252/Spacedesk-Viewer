@@ -24,7 +24,7 @@ The app connects over your local network and does not need the internet.
    Get it from the [spacedesk website](https://www.spacedesk.net/).
 2. Download the file for your computer from the [release page](https://github.com/OnCloud125252/Spacedesk-Viewer/releases).
 
-| System                     | File                                              | Processor            |
+| System                     | The file name ends with                           | Processor            |
 | -------------------------- | ------------------------------------------------- | -------------------- |
 | Windows 10 or later        | `win-x64.exe`                                     | Intel or AMD         |
 | Windows 11                 | `win-arm64.exe`                                   | Arm                  |
@@ -80,7 +80,7 @@ The app was tested with spacedesk driver 2.2.36 and 1.0.75.
 
 ## Develop
 
-You need [Node.js](https://nodejs.org/) 22.12 or later and [pnpm](https://pnpm.io/).
+You need [Node.js](https://nodejs.org/) 22.18 or later and [pnpm](https://pnpm.io/).
 
 ```sh
 pnpm install

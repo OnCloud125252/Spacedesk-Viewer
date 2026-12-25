@@ -60,6 +60,13 @@ describe('toRemotePoint', () => {
     expect(toRemotePoint({ x: 480, y: 350 }, picture, FULL_HD)).toEqual({ x: 960, y: 540 });
   });
 
+  it('subtracts the bar on the left side', () => {
+    const narrow = { left: 140, top: 0, width: 720, height: 540 };
+    const screen = { width: 1440, height: 1080 };
+    expect(toRemotePoint({ x: 500, y: 270 }, narrow, screen)).toEqual({ x: 720, y: 540 });
+    expect(toRemotePoint({ x: 70, y: 270 }, narrow, screen)).toEqual({ x: 0, y: 540 });
+  });
+
   it('clamps positions outside the picture', () => {
     expect(toRemotePoint({ x: -20, y: 10 }, picture, FULL_HD)).toEqual({ x: 0, y: 0 });
     expect(toRemotePoint({ x: 2000, y: 2000 }, picture, FULL_HD)).toEqual({ x: 1919, y: 1079 });

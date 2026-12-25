@@ -32,6 +32,12 @@ describe('PressedKeys', () => {
     expect(keys.releaseAll()).toEqual([release('ShiftLeft')]);
   });
 
+  it('releases stuck keys on macOS when Meta was held before the capture started', () => {
+    const keys = new PressedKeys({ isMac: true });
+    keys.keyDown('KeyC', false);
+    expect(keys.keyUp('MetaLeft')).toEqual([release('KeyC')]);
+  });
+
   it('releases only Meta on other systems', () => {
     const keys = new PressedKeys({ isMac: false });
     keys.keyDown('MetaLeft', false);
@@ -39,11 +45,11 @@ describe('PressedKeys', () => {
     expect(keys.keyUp('MetaLeft')).toEqual([release('MetaLeft')]);
   });
 
-  it('releases everything once', () => {
+  it('releases everything once, and modifiers after the keys that they modify', () => {
     const keys = new PressedKeys({ isMac: false });
     keys.keyDown('ControlLeft', false);
     keys.keyDown('KeyS', false);
-    expect(keys.releaseAll()).toEqual([release('ControlLeft'), release('KeyS')]);
+    expect(keys.releaseAll()).toEqual([release('KeyS'), release('ControlLeft')]);
     expect(keys.releaseAll()).toEqual([]);
   });
 

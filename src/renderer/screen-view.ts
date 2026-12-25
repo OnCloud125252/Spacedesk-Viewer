@@ -49,6 +49,8 @@ export class ScreenView {
       reportError: (error) => console.warn('A tile could not be drawn', error),
     });
     this.canvas.addEventListener('contextrestored', options.onContextRestored);
+    // The driver sends the cursor only when it changes.
+    this.#cursor.addEventListener('contextrestored', () => this.#paintCursor());
     // Physical pixels also change when the window moves to a display with another scale factor.
     new ResizeObserver(() => this.#updateLayout()).observe(this.#container, {
       box: 'device-pixel-content-box',
@@ -85,13 +87,17 @@ export class ScreenView {
     const { width, height, rgba } = bitmap;
     const isValid = width > 0 && height > 0 && rgba.length === width * height * 4;
     this.#cursorBitmap = isValid ? bitmap : undefined;
-    if (isValid) {
-      this.#cursor.width = width;
-      this.#cursor.height = height;
-      const pixels = new ImageData(new Uint8ClampedArray(rgba), width, height);
-      this.#cursorContext.putImageData(pixels, 0, 0);
-    }
+    this.#paintCursor();
     this.#updateCursor();
+  }
+
+  #paintCursor(): void {
+    if (!this.#cursorBitmap) return;
+    const { width, height, rgba } = this.#cursorBitmap;
+    this.#cursor.width = width;
+    this.#cursor.height = height;
+    const pixels = new ImageData(new Uint8ClampedArray(rgba), width, height);
+    this.#cursorContext.putImageData(pixels, 0, 0);
   }
 
   clearCursor(): void {

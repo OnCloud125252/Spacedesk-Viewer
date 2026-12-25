@@ -72,7 +72,11 @@ class RunningApp {
         stdio: ['ignore', 'ignore', process.env.BENCHMARK_DEBUG ? 'inherit' : 'ignore', 'ipc'],
       },
     );
-    this.loaded = new Promise((done) => {
+    this.loaded = new Promise((done, fail) => {
+      this.#child.once('error', fail);
+      this.#child.once('exit', (code) =>
+        fail(new Error(`The app of ${checkout} stopped with exit code ${code}`)),
+      );
       this.#child.on('message', (message: { type: string; id: number; value: unknown }) => {
         if (message.type === 'loaded') done();
         else this.#answers.get(message.id)?.(message.value);
@@ -89,6 +93,7 @@ class RunningApp {
   }
 
   async quit(): Promise<void> {
+    if (!this.#child.connected) return;
     const exited = new Promise((done) => this.#child.once('exit', done));
     this.#child.send({ id: 0, command: 'quit' });
     await Promise.race([exited, delay(5000)]);
@@ -116,7 +121,6 @@ async function requireVisibleWindow(app: RunningApp, patience = 0): Promise<void
       continue;
     }
     const { marks } = await app.ask<Sample>('sample');
-    await app.quit();
     throw new Error(
       `The window cannot be seen: unlock the screen, wake it up, and run again. ${JSON.stringify(marks)}`,
     );
@@ -150,11 +154,26 @@ async function readMemory(app: RunningApp): Promise<{ total: number; byType: Res
 }
 
 async function runOnce(checkout: string): Promise<{ result: Result; details: unknown }> {
-  const result: Result = {};
-  const details: Record<string, unknown> = {};
   const driver = new ReplayDriver();
   await driver.start();
-  const app = new RunningApp(checkout);
+  try {
+    const app = new RunningApp(checkout);
+    try {
+      return await measure(app, driver);
+    } finally {
+      await app.quit();
+    }
+  } finally {
+    await driver.stop();
+  }
+}
+
+async function measure(
+  app: RunningApp,
+  driver: ReplayDriver,
+): Promise<{ result: Result; details: unknown }> {
+  const result: Result = {};
+  const details: Record<string, unknown> = {};
   await app.loaded;
   // A cold start on a slow machine can take several seconds.
   await requireVisibleWindow(app, 20_000);
@@ -170,11 +189,7 @@ async function runOnce(checkout: string): Promise<{ result: Result; details: unk
   result['start screen: processes'] = start.processes.length;
   result['start screen: CPU (%)'] = (await measureCpu(app)).percent;
 
-  if (process.env.BENCHMARK_ONLY === 'start') {
-    await app.quit();
-    driver.stop();
-    return { result, details };
-  }
+  if (process.env.BENCHMARK_ONLY === 'start') return { result, details };
 
   const identified = driver.identified();
   await app.ask('connect');
@@ -231,8 +246,6 @@ async function runOnce(checkout: string): Promise<{ result: Result; details: unk
   await delay(10_000);
   result['after disconnect: memory (MB)'] = (await readMemory(app)).total;
 
-  await app.quit();
-  driver.stop();
   return { result, details };
 }
 

@@ -99,16 +99,16 @@ async function start(): Promise<void> {
   setApplicationMenu();
   registerIpcHandlers(store);
   createWindow(store);
-  app.on('activate', () => {
+  const showWindow = () => {
     if (!mainWindow) createWindow(store);
-  });
+    if (mainWindow?.isMinimized()) mainWindow.restore();
+    mainWindow?.focus();
+  };
+  app.on('activate', showWindow);
+  app.on('second-instance', showWindow);
 }
 
 if (app.requestSingleInstanceLock()) {
-  app.on('second-instance', () => {
-    if (mainWindow?.isMinimized()) mainWindow.restore();
-    mainWindow?.focus();
-  });
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit();
   });
