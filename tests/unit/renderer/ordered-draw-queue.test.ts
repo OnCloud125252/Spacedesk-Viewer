@@ -9,6 +9,7 @@ describe('OrderedDrawQueue', () => {
   let events: string[];
   let decoders: Map<string, PromiseWithResolvers<string>>;
   let drawError: Error | undefined;
+  let lostPictures: Set<string>;
   let queue: OrderedDrawQueue<string, string>;
 
   function push(...items: string[]): void {
@@ -24,6 +25,7 @@ describe('OrderedDrawQueue', () => {
     events = [];
     decoders = new Map();
     drawError = undefined;
+    lostPictures = new Set();
     queue = new OrderedDrawQueue({
       decode: (item) => {
         const decoder = decoders.get(item);
@@ -32,7 +34,9 @@ describe('OrderedDrawQueue', () => {
       },
       draw: (_item, picture) => {
         if (drawError) throw drawError;
-        events.push(`draw ${picture}`);
+        const isDrawn = !lostPictures.has(picture);
+        events.push(`${isDrawn ? 'draw' : 'lost'} ${picture}`);
+        return isDrawn;
       },
       dispose: (picture) => events.push(`dispose ${picture}`),
       finishBatch: (allDrawn) => events.push(`finish ${allDrawn}`),
@@ -72,14 +76,24 @@ describe('OrderedDrawQueue', () => {
     expect(events.filter((event) => event.startsWith('finish'))).toEqual(['finish true']);
   });
 
-  it('finishes a batch without items in its turn', async () => {
-    push('a');
-    queue.push([]);
-    await settle();
-    expect(events).toEqual([]);
+  it('finishes a batch as not drawn when a picture did not reach the canvas', async () => {
+    push('a', 'b');
+    push('c');
+    lostPictures.add('A');
     decode('a');
+    decode('b');
+    decode('c');
     await settle();
-    expect(events).toEqual(['draw A', 'dispose A', 'finish true', 'finish true']);
+    expect(events).toEqual([
+      'lost A',
+      'dispose A',
+      'draw B',
+      'dispose B',
+      'finish false',
+      'draw C',
+      'dispose C',
+      'finish true',
+    ]);
   });
 
   it('reports a tile that cannot be decoded, draws the others, and finishes the batch', async () => {

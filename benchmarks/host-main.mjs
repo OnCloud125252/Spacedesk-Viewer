@@ -54,12 +54,10 @@ async function sample() {
   const metrics = app.getAppMetrics();
   const processes = await Promise.all(
     metrics.map(async (metric) => {
-      const { type, name, serviceName, cpu, memory } = metric;
+      const { type, name, serviceName, cpu } = metric;
       return {
         type: serviceName ?? name ?? type,
         cpuSeconds: cpu.cumulativeCPUUsage ?? 0,
-        wakeups: cpu.idleWakeupsPerSecond,
-        workingSet: memory.workingSetSize * 1024,
         footprint: await readFootprint(metric).catch(() => 0),
       };
     }),

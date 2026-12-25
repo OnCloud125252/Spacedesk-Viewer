@@ -12,5 +12,8 @@ export function appendCommandLineSwitches(): void {
   // Each tile is drawn once, so the GPU cache of decoded images, up to 256 MB, would only hold
   // textures that are never used again.
   app.commandLine.appendSwitch('force-gpu-mem-discardable-limit-mb', '4');
-  app.commandLine.appendSwitch('enable-features', ENABLED_FEATURES.join(','));
+  // appendSwitch replaces a value that the user gave, such as Wayland features on Linux.
+  const userFeatures = app.commandLine.getSwitchValue('enable-features');
+  const features = userFeatures ? [userFeatures, ...ENABLED_FEATURES] : ENABLED_FEATURES;
+  app.commandLine.appendSwitch('enable-features', features.join(','));
 }

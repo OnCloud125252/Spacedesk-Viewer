@@ -373,6 +373,8 @@ export class ViewerSession extends EventEmitter<SessionEvents> {
     this.#connection = undefined;
     clearTimeout(this.#deadline);
     connection?.flowControl.close();
+    // Unanswered tiles keep the connection alive, so its memory must not keep the tiles too.
+    connection?.drawnTiles.clear();
     return connection;
   }
 

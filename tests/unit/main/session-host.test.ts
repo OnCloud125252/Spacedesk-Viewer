@@ -125,21 +125,59 @@ describe('SessionHost', () => {
     expect(powerSaveBlocker.start).toHaveBeenCalledTimes(2);
   });
 
-  it('requests a full frame after a GPU loss, but not again soon after', () => {
-    const now = vi.spyOn(performance, 'now').mockReturnValue(1_000);
-    const { host } = createHost();
-    const session = connect(host);
-    host.handleGpuProcessLoss();
-    expect(session.requestFullFrame).toHaveBeenCalledTimes(1);
+  describe('full frame requests', () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
 
-    now.mockReturnValue(30_000);
-    host.handleGpuProcessLoss();
-    expect(session.requestFullFrame).toHaveBeenCalledTimes(1);
-    expect(session.forgetDrawnTiles).toHaveBeenCalledTimes(1);
+    afterEach(() => {
+      vi.useRealTimers();
+    });
 
-    now.mockReturnValue(61_000);
-    host.handleGpuProcessLoss();
-    expect(session.requestFullFrame).toHaveBeenCalledTimes(2);
-    now.mockRestore();
+    it('forgets the drawn tiles and requests a full frame at once', () => {
+      const { host } = createHost();
+      const session = connect(host);
+      host.requestFullFrame();
+      expect(session.forgetDrawnTiles).toHaveBeenCalledTimes(1);
+      expect(session.requestFullFrame).toHaveBeenCalledTimes(1);
+    });
+
+    it('carries out a request inside the protected time when that time is over', () => {
+      const { host } = createHost();
+      const session = connect(host);
+      host.requestFullFrame();
+      vi.advanceTimersByTime(4_000);
+      host.requestFullFrame();
+      host.requestFullFrame();
+      expect(session.forgetDrawnTiles).toHaveBeenCalledTimes(3);
+      expect(session.requestFullFrame).toHaveBeenCalledTimes(1);
+
+      vi.advanceTimersByTime(5_999);
+      expect(session.requestFullFrame).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(1);
+      expect(session.requestFullFrame).toHaveBeenCalledTimes(2);
+      vi.advanceTimersByTime(60_000);
+      expect(session.requestFullFrame).toHaveBeenCalledTimes(2);
+    });
+
+    it('drops a waiting request when the session ends', () => {
+      const { host } = createHost();
+      const session = connect(host);
+      host.requestFullFrame();
+      host.requestFullFrame();
+      host.disconnect();
+      vi.advanceTimersByTime(60_000);
+      expect(session.requestFullFrame).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('does nothing without a session', () => {
+      const { host } = createHost();
+      host.requestFullFrame();
+      expect(vi.getTimerCount()).toBe(0);
+      const session = connect(host);
+      host.requestFullFrame();
+      expect(session.requestFullFrame).toHaveBeenCalledTimes(1);
+    });
   });
 });

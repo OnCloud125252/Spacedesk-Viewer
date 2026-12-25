@@ -8,8 +8,9 @@ import { SleepBlocker } from './sleep-blocker';
 import { ViewerSession } from './viewer-session';
 import { watchWindowVisibility } from './window-visibility';
 
-// A GPU process that crashes on each full frame would otherwise make the session reconnect for ever.
-const MINIMUM_TIME_BETWEEN_FULL_FRAME_REQUESTS = 60_000;
+// Each full frame needs a reconnect. A GPU process that crashes on each full frame would otherwise
+// make the session reconnect for ever. A request inside this time waits until the time is over.
+const MINIMUM_TIME_BETWEEN_FULL_FRAMES = 10_000;
 
 interface TileBatch {
   session: ViewerSession;
@@ -26,7 +27,8 @@ export class SessionHost {
   #session: ViewerSession | undefined;
   #isPictureWanted = false;
   #mayKeepDisplayAwake = false;
-  #lastFullFrameRequestTime = Number.NEGATIVE_INFINITY;
+  #lastFullFrameTime = Number.NEGATIVE_INFINITY;
+  #fullFrameTimer: NodeJS.Timeout | undefined;
 
   constructor(window: BrowserWindow, store: SettingsStore) {
     this.#window = window;
@@ -73,6 +75,8 @@ export class SessionHost {
   }
 
   disconnect(): void {
+    clearTimeout(this.#fullFrameTimer);
+    this.#fullFrameTimer = undefined;
     this.#session?.disconnect();
     this.#session = undefined;
   }
@@ -92,14 +96,19 @@ export class SessionHost {
     this.#unansweredBatches = [];
   }
 
-  /** The canvas lost its content with the GPU process. */
-  handleGpuProcessLoss(): void {
-    const now = performance.now();
-    if (now - this.#lastFullFrameRequestTime < MINIMUM_TIME_BETWEEN_FULL_FRAME_REQUESTS) {
-      this.#session?.forgetDrawnTiles();
-      return;
-    }
-    this.#lastFullFrameRequestTime = now;
+  /** The canvas lost its content, so identical repeats must be drawn again. */
+  requestFullFrame(): void {
+    if (!this.#session) return;
+    this.#session.forgetDrawnTiles();
+    if (this.#fullFrameTimer) return;
+    const waitTime = this.#lastFullFrameTime + MINIMUM_TIME_BETWEEN_FULL_FRAMES - performance.now();
+    if (waitTime <= 0) this.#sendFullFrameRequest();
+    else this.#fullFrameTimer = setTimeout(() => this.#sendFullFrameRequest(), waitTime);
+  }
+
+  #sendFullFrameRequest(): void {
+    this.#fullFrameTimer = undefined;
+    this.#lastFullFrameTime = performance.now();
     this.#session?.requestFullFrame();
   }
 

@@ -30,18 +30,25 @@ export class ScreenView {
   #cursorBitmap: CursorBitmap | undefined;
   #cursorPosition: CursorPosition | undefined;
 
-  constructor(options: { onTilesDone: (allDrawn: boolean) => void; onFirstPicture: () => void }) {
+  constructor(options: {
+    onTilesDone: (allDrawn: boolean) => void;
+    onFirstPicture: () => void;
+    /** The canvas is empty again, for example after a loss of the GPU process. */
+    onContextRestored: () => void;
+  }) {
     this.#queue = new OrderedDrawQueue({
       decode: (tile) => this.#decodeTile(tile.jpeg),
       draw: (tile, picture) => {
         const isFirstPicture = !this.hasPicture;
-        this.#draw(tile, picture);
+        const isDrawn = this.#draw(tile, picture);
         if (isFirstPicture) options.onFirstPicture();
+        return isDrawn;
       },
       dispose: (picture) => picture.close(),
       finishBatch: options.onTilesDone,
       reportError: (error) => console.warn('A tile could not be drawn', error),
     });
+    this.canvas.addEventListener('contextrestored', options.onContextRestored);
     // Physical pixels also change when the window moves to a display with another scale factor.
     new ResizeObserver(() => this.#updateLayout()).observe(this.#container, {
       box: 'device-pixel-content-box',
@@ -99,13 +106,16 @@ export class ScreenView {
     this.clearCursor();
   }
 
-  #draw(tile: Tile, picture: TilePicture): void {
+  /** Returns false when the picture did not reach the canvas. */
+  #draw(tile: Tile, picture: TilePicture): boolean {
     const { screen, left, top, width, height } = tile;
     if (screen.width !== this.#screen.width || screen.height !== this.#screen.height) {
       this.#resizeScreen(screen);
     }
     // The JPEG can be larger than its rectangle. Only the rectangle belongs on the canvas.
     this.#context.drawImage(picture, 0, 0, width, height, left, top, width, height);
+    // A lost context ignores the drawing without an error.
+    return !this.#context.isContextLost();
   }
 
   #resizeScreen({ width, height }: Size): void {

@@ -2,6 +2,7 @@ import { once } from 'node:events';
 import { type AddressInfo, createServer, Socket } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DrawnTiles } from '../../src/main/drawn-tiles.ts';
 import { PACKET_TYPES } from '../../src/main/protocol/constants.ts';
 import {
   type SessionOptions,
@@ -451,6 +452,22 @@ describe('drawn tiles', () => {
     acknowledgeTiles(session, 4);
     await waitFor(() => expect(driver.framesSent).toBeGreaterThanOrEqual(6));
     expect(batches).toHaveLength(2);
+  });
+
+  it.each([
+    ['is lost', (_session: ViewerSession, driver: MockDriver) => driver.dropConnections()],
+    ['ends', (session: ViewerSession) => session.disconnect()],
+  ])('frees the drawn tiles when a connection %s', async (_name, endConnection) => {
+    const driver = await startDriver();
+    const { session, tiles } = createSession({ port: driver.port });
+    const add = vi.spyOn(DrawnTiles.prototype, 'add');
+    session.connect();
+    await waitFor(() => expect(tiles).toHaveLength(4));
+    const [drawnTilesOfConnection] = add.mock.contexts;
+    // The renderer never answers, so only the end of the connection can free its tiles.
+    const clear = vi.spyOn(DrawnTiles.prototype, 'clear');
+    endConnection(session, driver);
+    await waitFor(() => expect(clear.mock.contexts).toContain(drawnTilesOfConnection));
   });
 
   it('sends a repeat again after forgetting the drawn tiles', async () => {

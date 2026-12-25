@@ -138,6 +138,36 @@ test('stops the frames while the window is hidden and resumes with a correct pic
   expect(await readQuarterColors(page)).toEqual(roundColors(TEST_PATTERN));
 });
 
+function findGpuProcess(): Promise<number | undefined> {
+  return application.evaluate(
+    ({ app }) => app.getAppMetrics().find(({ type }) => type === 'GPU')?.pid,
+  );
+}
+
+// The mock driver repeats one identical frame, so only a full frame or repeats that are drawn again
+// can bring the picture back. Without a GPU, the canvas lives in the renderer and stays intact.
+test('brings the picture back after a loss of the GPU process', async () => {
+  await connectToDriver();
+  expect(await readQuarterColors(page)).toEqual(roundColors(TEST_PATTERN));
+  const gpuProcess = await findGpuProcess();
+  if (gpuProcess === undefined) throw new Error('The app has no GPU process');
+  await application.evaluate((_electron, pid) => process.kill(pid, 'SIGKILL'), gpuProcess);
+  const lossTime = Date.now();
+  const hasNewGpuProcess = async () => {
+    const pid = await findGpuProcess();
+    return pid !== undefined && pid !== gpuProcess;
+  };
+  await expect.poll(hasNewGpuProcess, { timeout: 15_000 }).toBe(true);
+  // The renderer notices the lost canvas a moment after the new GPU process starts.
+  await page.waitForTimeout(2_000);
+
+  await expect
+    .poll(() => readQuarterColors(page), { timeout: Math.max(1, lossTime + 20_000 - Date.now()) })
+    .toEqual(roundColors(TEST_PATTERN));
+  const acknowledgements = driver.ackCount;
+  await expect.poll(() => driver.ackCount).toBeGreaterThan(acknowledgements + 10);
+});
+
 test('requests the physical size of the display by default', async () => {
   await connectToDriver();
   const { size, scaleFactor } = await application.evaluate(({ screen }) => {

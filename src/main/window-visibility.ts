@@ -11,13 +11,15 @@ export function watchWindowVisibility(
   window: BrowserWindow,
   onChange: (isVisible: boolean) => void,
 ): void {
-  // A window can be minimized and hidden at the same time, so each state is kept on its own.
+  // Electron reports the lock only on these platforms. Elsewhere a lock would never end.
+  const canReportScreenLock = process.platform === 'darwin' || process.platform === 'win32';
+  // isVisible() stays true when macOS emits `hide` for a covered window, so the events decide.
   let isShown = window.isVisible();
-  let isMinimized = window.isMinimized();
-  let isScreenLocked = powerMonitor.getSystemIdleState(IDLE_THRESHOLD_SECONDS) === 'locked';
+  let isScreenLocked =
+    canReportScreenLock && powerMonitor.getSystemIdleState(IDLE_THRESHOLD_SECONDS) === 'locked';
   let isVisible: boolean | undefined;
   const update = () => {
-    const isVisibleNow = isShown && !isMinimized && !isScreenLocked;
+    const isVisibleNow = isShown && !window.isMinimized() && !isScreenLocked;
     if (isVisibleNow === isVisible) return;
     isVisible = isVisibleNow;
     onChange(isVisibleNow);
@@ -39,19 +41,27 @@ export function watchWindowVisibility(
     isShown = false;
     update();
   });
-  window.on('minimize', () => {
-    isMinimized = true;
+  // Somebody who gives the window the focus can see it, whatever an event may have missed.
+  window.on('focus', () => {
+    isShown = true;
+    isScreenLocked = false;
     update();
   });
-  window.on('restore', () => {
-    isMinimized = false;
-    update();
-  });
-  powerMonitor.on('lock-screen', lockScreen);
-  powerMonitor.on('unlock-screen', unlockScreen);
-  window.once('closed', () => {
-    powerMonitor.off('lock-screen', lockScreen);
-    powerMonitor.off('unlock-screen', unlockScreen);
-  });
+  // On Windows, a minimized full-screen window comes back with `enter-full-screen`, not `restore`,
+  // so each change of the window state reads the minimized state again.
+  window.on('minimize', update);
+  window.on('restore', update);
+  window.on('maximize', update);
+  window.on('unmaximize', update);
+  window.on('enter-full-screen', update);
+  window.on('leave-full-screen', update);
+  if (canReportScreenLock) {
+    powerMonitor.on('lock-screen', lockScreen);
+    powerMonitor.on('unlock-screen', unlockScreen);
+    window.once('closed', () => {
+      powerMonitor.off('lock-screen', lockScreen);
+      powerMonitor.off('unlock-screen', unlockScreen);
+    });
+  }
   update();
 }

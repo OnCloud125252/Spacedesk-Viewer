@@ -70,6 +70,7 @@ function registerIpcHandlers(store: SettingsStore): void {
   ipcMain.on(IPC_CHANNELS.tilesDone, (_event, allDrawn: unknown) =>
     sessionHost?.tilesDone(allDrawn === true),
   );
+  ipcMain.on(IPC_CHANNELS.requestFullFrame, () => sessionHost?.requestFullFrame());
   ipcMain.handle(IPC_CHANNELS.canDrawVideoFrames, () =>
     canDrawVideoFrames(app.getGPUFeatureStatus()),
   );
@@ -100,10 +101,6 @@ async function start(): Promise<void> {
   createWindow(store);
   app.on('activate', () => {
     if (!mainWindow) createWindow(store);
-  });
-  // Any exit of the GPU process loses the textures, and with them the picture on the canvas.
-  app.on('child-process-gone', (_event, details) => {
-    if (details.type === 'GPU') sessionHost?.handleGpuProcessLoss();
   });
 }
 

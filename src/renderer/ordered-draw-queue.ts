@@ -1,6 +1,7 @@
 export interface DrawSteps<Item, Picture> {
   decode(item: Item): Promise<Picture>;
-  draw(item: Item, picture: Picture): void;
+  /** Returns false when the picture did not reach the canvas. */
+  draw(item: Item, picture: Picture): boolean;
   dispose(picture: Picture): void;
   /** Runs exactly once for each batch, in arrival order. False when an item was not drawn. */
   finishBatch(allDrawn: boolean): void;
@@ -31,6 +32,7 @@ export class OrderedDrawQueue<Item, Picture> {
     this.#steps = steps;
   }
 
+  /** `items` must not be empty, because only the end of a decoding finishes a batch. */
   push(items: readonly Item[]): void {
     const batch: Batch<Item, Picture> = {
       slots: items.map((item) => ({ item })),
@@ -40,8 +42,6 @@ export class OrderedDrawQueue<Item, Picture> {
     };
     this.#batches.push(batch);
     for (const slot of batch.slots) this.#decode(slot);
-    // A batch without items has no decoding that would finish it.
-    if (batch.slots.length === 0) this.#drawDecodedSlots();
   }
 
   /** Batches that are still in the queue finish, but their items are no longer drawn. */
@@ -81,8 +81,7 @@ export class OrderedDrawQueue<Item, Picture> {
       return false;
     }
     try {
-      if (isCurrent) this.#steps.draw(item, result.picture);
-      return isCurrent;
+      return isCurrent && this.#steps.draw(item, result.picture);
     } catch (error) {
       this.#steps.reportError(error);
       return false;

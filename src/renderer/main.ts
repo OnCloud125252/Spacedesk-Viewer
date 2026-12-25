@@ -30,6 +30,11 @@ const toolbar = new Toolbar();
 const screenView = new ScreenView({
   onTilesDone: (allDrawn) => viewer.tilesDone(allDrawn),
   onFirstPicture: () => updateScreenMessage(),
+  onContextRestored: async () => {
+    // The new GPU process can draw in software now, which needs the other decoder.
+    screenView.useVideoFrames(await viewer.canDrawVideoFrames());
+    viewer.requestFullFrame();
+  },
 });
 const inputController = new InputController({
   surface: screenView.canvas,

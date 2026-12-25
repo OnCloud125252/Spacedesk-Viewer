@@ -1,3 +1,19 @@
+// Compares the built app of one or more checkouts with a replay driver, in alternating rounds.
+// The window must stay visible on an awake, unlocked screen: the app slows down on purpose when
+// nobody can see it, so the run stops when the window cannot be seen.
+//
+// What the numbers mean, for all processes of the app together:
+// - "window shown": milliseconds from the start of Electron until the window first shows.
+// - "CPU until idle": CPU time from the start until 3 s after the page loaded.
+// - "memory": the footprint on macOS, the proportional set size on Linux, and the private bytes
+//   on Windows.
+// - "CPU (%)": CPU time during the measurement, where 100 % is one core.
+// - "frames drawn per second": frames that the app acknowledged. The app acknowledges a frame when
+//   each of its tiles is on the canvas, or already was, because it is an identical repeat. This
+//   does not count the frames that the display presents.
+// - "CPU per frame": CPU time for each frame drawn.
+// - "draw latency": time from the send of a frame until its acknowledgement. It includes the
+//   transfer, the decoding and the drawing on the canvas, but not the way to the display.
 import { type ChildProcess, spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -135,13 +151,9 @@ async function runOnce(checkout: string): Promise<{ result: Result; details: unk
   await requireVisibleWindow(app);
 
   const start = await app.ask<Sample>('sample');
-  const paint = await app.ask<number>(
-    'evaluate',
-    `performance.timeOrigin + (performance.getEntriesByName('first-contentful-paint')[0]?.startTime ?? 0) - ${start.time}`,
-  );
   result['startup: window shown (ms)'] = start.marks.shown ?? 0;
   result['startup: CPU until idle (ms)'] = 1000 * cpuSeconds(start);
-  details.marks = { ...start.marks, paint };
+  details.marks = start.marks;
   const startMemory = await readMemory(app);
   result['start screen: memory (MB)'] = startMemory.total;
   details.startMemory = startMemory.byType;
@@ -165,11 +177,11 @@ async function runOnce(checkout: string): Promise<{ result: Result; details: unk
     const cpu = await measureCpu(app);
     await requireVisibleWindow(app);
     const { frames: count, seconds, latencies } = driver.statistics();
-    result[`${name}: frames per second`] = count / seconds;
+    result[`${name}: frames drawn per second`] = count / seconds;
     if (framesPerSecond > 0) result[`${name}: CPU (%)`] = cpu.percent;
     result[`${name}: CPU per frame (ms)`] = (1000 * cpu.seconds) / Math.max(1, count);
-    result[`${name}: latency median (ms)`] = percentile(latencies, 0.5);
-    result[`${name}: latency p99 (ms)`] = percentile(latencies, 0.99);
+    result[`${name}: draw latency median (ms)`] = percentile(latencies, 0.5);
+    result[`${name}: draw latency p99 (ms)`] = percentile(latencies, 0.99);
     details[name] = cpu.byType;
     driver.pause();
     await delay(300);
@@ -240,13 +252,15 @@ const medians = checkouts.map((checkout) => {
     ]),
   );
 });
-for (const name of Object.keys(medians[0] ?? {})) {
+const names = Object.keys(medians[0] ?? {});
+const nameWidth = Math.max(0, ...names.map((name) => name.length)) + 2;
+for (const name of names) {
   const values = medians.map((median) => (median[name] ?? 0).toFixed(2).padStart(10));
   const ratio =
     medians.length === 2
       ? `  ×${((medians[0]?.[name] ?? 0) / (medians[1]?.[name] || Number.NaN)).toFixed(2)}`
       : '';
-  console.log(`${name.padEnd(46)}${values.join('')}${ratio}`);
+  console.log(`${name.padEnd(nameWidth)}${values.join('')}${ratio}`);
 }
 mkdirSync('benchmark-results', { recursive: true });
 const file = join('benchmark-results', `${new Date().toISOString().replaceAll(':', '-')}.json`);

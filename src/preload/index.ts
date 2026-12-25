@@ -13,6 +13,7 @@ const viewer: ViewerApi = {
   disconnect: () => ipcRenderer.invoke(IPC_CHANNELS.disconnect),
   canDrawVideoFrames: () => ipcRenderer.invoke(IPC_CHANNELS.canDrawVideoFrames),
   tilesDone: (allDrawn) => ipcRenderer.send(IPC_CHANNELS.tilesDone, allDrawn),
+  requestFullFrame: () => ipcRenderer.send(IPC_CHANNELS.requestFullFrame),
   sendInput: (event) => ipcRenderer.send(IPC_CHANNELS.input, event),
   toggleFullscreen: () => ipcRenderer.send(IPC_CHANNELS.toggleFullscreen),
   onStatus: (listener) => subscribe(IPC_CHANNELS.status, listener),
