@@ -65,7 +65,7 @@ Move the pointer to the top edge of the window to show the toolbar.
 | Get your mouse and keyboard back | Press <kbd>Esc</kbd>              |
 | Change to full screen and back   | Press <kbd>F11</kbd>              |
 
-A touchscreen works like the touchpad of a laptop:
+In the default **Touchpad** mode, a touchscreen works like the touchpad of a laptop:
 
 | Gesture                        | Result                 |
 | ------------------------------ | ---------------------- |
