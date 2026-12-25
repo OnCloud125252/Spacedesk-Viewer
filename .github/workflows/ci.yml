@@ -1,0 +1,124 @@
+name: CI
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  test:
+    name: Test on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+        if: runner.os == 'Linux'
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm test:e2e
+        if: runner.os != 'Linux'
+      - name: pnpm test:e2e on a virtual display
+        if: runner.os == 'Linux'
+        run: |
+          # Electron from node_modules has no AppArmor profile, so Ubuntu blocks its sandbox.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo apt-get update
+          sudo apt-get install -y xvfb openbox
+          xvfb-run -s '-screen 0 1920x1080x24' sh -c 'openbox & sleep 2; pnpm test:e2e'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: test-results-${{ matrix.os }}
+          path: test-results
+
+  package:
+    name: Package on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # One machine for each architecture, so that each installer runs where it is built.
+        os: [ubuntu-24.04, ubuntu-24.04-arm, windows-2025, windows-11-arm, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run package
+      - name: Install and test on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb openbox ./dist/*.deb
+          VIEWER_EXECUTABLE=/usr/bin/spacedesk-viewer \
+            xvfb-run -s '-screen 0 1920x1080x24' sh -c 'openbox & sleep 2; pnpm test:packaged'
+      - name: Install and test on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Start-Process (Get-Item dist/*.exe).FullName -ArgumentList '/S' -Wait
+          $env:VIEWER_EXECUTABLE = (Get-Item "$env:LOCALAPPDATA/Programs/*/Viewer for spacedesk (Unofficial).exe").FullName
+          pnpm test:packaged
+      - name: Install and test on macOS
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil attach dist/*.dmg -mountpoint /tmp/viewer -nobrowse
+          cp -R /tmp/viewer/*.app /Applications
+          hdiutil detach /tmp/viewer
+          export VIEWER_EXECUTABLE='/Applications/Viewer for spacedesk (Unofficial).app/Contents/MacOS/Viewer for spacedesk (Unofficial)'
+          pnpm test:packaged
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installers-${{ matrix.os }}
+          path: |
+            dist/*.AppImage
+            dist/*.deb
+            dist/*.rpm
+            dist/*.exe
+            dist/*.dmg
+          if-no-files-found: error
+
+  release:
+    name: Draft the release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check that the tag matches package.json
+        run: test "$TAG" = "v$(jq -r .version package.json)"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: installers
+          pattern: installers-*
+          merge-multiple: true
+      - name: Create a draft, so that a person decides when to publish
+        run: |
+          prerelease=()
+          if [[ "$TAG" == *-* ]]; then prerelease=(--prerelease); fi
+          gh release create "$TAG" installers/* --draft --verify-tag --generate-notes "${prerelease[@]}"

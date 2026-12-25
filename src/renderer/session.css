@@ -1,0 +1,308 @@
+.session {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  color: white;
+  background: black;
+}
+
+.picture {
+  position: absolute;
+  overflow: hidden;
+  transition: opacity var(--long-transition) var(--ease-out);
+}
+
+[data-state="reconnecting"] .picture,
+.session[data-screen-off] .picture {
+  opacity: 0.3;
+}
+
+.picture canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+#screen-canvas {
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+#remote-cursor {
+  pointer-events: none;
+}
+
+.screen-message,
+.capture-hint {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  justify-items: center;
+  padding: 1rem;
+  pointer-events: none;
+}
+
+.screen-message {
+  align-items: center;
+}
+
+.capture-hint {
+  align-items: start;
+}
+
+.screen-message p,
+.capture-hint p {
+  padding: 0.5rem 0.875rem;
+  border-radius: 0.75rem;
+  background: rgb(28 32 34 / 0.92);
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.1);
+  transition-property: opacity, display;
+  transition-duration: var(--long-transition);
+  transition-behavior: allow-discrete;
+}
+
+/* A picture that arrives at once must not cause a flash of the message. */
+.screen-message p {
+  transition-delay: 300ms;
+}
+
+.screen-message p[hidden],
+.capture-hint p[hidden] {
+  opacity: 0;
+  transition-delay: 0s;
+}
+
+@starting-style {
+  .screen-message p,
+  .capture-hint p {
+    opacity: 0;
+  }
+}
+
+.toolbar {
+  position: absolute;
+  top: 0.5rem;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  max-width: calc(100% - 1rem);
+  padding: 0.25rem;
+  border-radius: 0.875rem;
+  background: rgb(28 32 34 / 0.94);
+  box-shadow:
+    0 0 0 1px rgb(255 255 255 / 0.1),
+    0 8px 24px rgb(0 0 0 / 0.4);
+  opacity: 0;
+  pointer-events: none;
+  translate: -50% -0.5rem;
+  transition-property: opacity, translate;
+  transition-duration: var(--short-transition);
+  transition-timing-function: var(--ease-out);
+}
+
+/* The closed toolbar stays in the tab order: focus opens it. */
+.toolbar[data-open] {
+  opacity: 1;
+  pointer-events: auto;
+  translate: -50% 0;
+}
+
+.toolbar-host {
+  min-width: 0;
+  max-width: 20rem;
+  padding: 0 0.625rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: rgb(255 255 255 / 0.75);
+}
+
+.toolbar-button {
+  flex: none;
+  height: 2.5rem;
+  padding: 0 0.875rem;
+  border: 0;
+  border-radius: 0.625rem;
+  font-weight: 550;
+  background: transparent;
+  transition-property: background-color, scale;
+  transition-duration: var(--short-transition);
+  transition-timing-function: var(--ease-out);
+}
+
+.toolbar-button:hover {
+  background: rgb(255 255 255 / 0.12);
+}
+
+.toolbar-button:active {
+  scale: 0.96;
+}
+
+.toolbar-button:focus-visible {
+  outline-offset: -2px;
+}
+
+.toolbar-button-danger {
+  color: oklch(0.8 0.11 25);
+}
+
+.toolbar-icon-button {
+  position: relative;
+  width: 2.5rem;
+  padding: 0;
+}
+
+.icon {
+  position: absolute;
+  inset: 0;
+  width: 1.25rem;
+  height: 1.25rem;
+  margin: auto;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition-property: opacity, scale, filter;
+  transition-duration: var(--long-transition);
+  transition-timing-function: var(--ease-out);
+}
+
+[data-fullscreen] .icon-enter,
+:not([data-fullscreen]) > .icon-exit {
+  opacity: 0;
+  scale: 0.25;
+  filter: blur(4px);
+}
+
+.toolbar-handle {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  display: none;
+  width: 5rem;
+  height: 2rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  translate: -50%;
+}
+
+.toolbar-handle::before {
+  position: absolute;
+  top: 0.375rem;
+  left: 1.25rem;
+  width: 2.5rem;
+  height: 0.3125rem;
+  border-radius: 0.25rem;
+  background: rgb(255 255 255 / 0.7);
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.35);
+  content: "";
+}
+
+.session:has(.toolbar[data-open]) .toolbar-handle {
+  opacity: 0;
+}
+
+@media (any-pointer: coarse) {
+  .toolbar-handle {
+    display: block;
+  }
+}
+
+/* It comes before the session in the page, so that Tab leads from here to the toolbar. */
+.status-overlay {
+  position: fixed;
+  z-index: 1;
+  inset: 0;
+  display: grid;
+  place-items: safe center;
+  padding: 1.5rem;
+  overflow-y: auto;
+  outline: none;
+}
+
+/* It stays in the page while empty: screen readers only announce changes in a live region they know. */
+.status-overlay:not([data-active]) {
+  pointer-events: none;
+}
+
+.status-card {
+  display: grid;
+  justify-items: center;
+  width: min(24rem, 100%);
+  text-align: center;
+}
+
+[data-active] .status-card {
+  padding: 1.75rem 1.5rem 1.5rem;
+  border-radius: 1.25rem;
+  background: var(--surface);
+  box-shadow: var(--card-shadow);
+}
+
+.spinner {
+  width: 1.75rem;
+  height: 1.75rem;
+  margin-bottom: 1rem;
+  border: 0.1875rem solid var(--accent-tint);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 900ms linear infinite;
+}
+
+.status-text {
+  max-width: 100%;
+}
+
+.status-title {
+  font-size: 1.0625rem;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.status-detail {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.status-detail:not(:empty) {
+  margin-top: 0.375rem;
+}
+
+.status-actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 1.25rem;
+}
+
+.status-actions .button {
+  min-width: 6.5rem;
+}
+
+@keyframes spin {
+  to {
+    rotate: 1turn;
+  }
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.4;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    border-color: var(--accent);
+    animation: pulse 2s ease-in-out infinite;
+  }
+
+  .toolbar-button:active {
+    scale: none;
+  }
+}

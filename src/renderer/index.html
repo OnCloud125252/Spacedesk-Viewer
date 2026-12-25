@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>Viewer for spacedesk (Unofficial)</title>
+    <link rel="stylesheet" href="./base.css" />
+    <link rel="stylesheet" href="./start-screen.css" />
+    <link rel="stylesheet" href="./session.css" />
+    <script type="module" src="./main.ts"></script>
+  </head>
+  <body data-state="idle">
+    <main id="start-screen" class="start-screen" data-testid="start-screen" hidden>
+      <div class="start-layout">
+        <div class="start-main">
+          <header class="brand">
+            <svg class="brand-mark" viewBox="0 0 48 48" aria-hidden="true">
+              <rect class="brand-back" x="4" y="7" width="30" height="21" rx="4" />
+              <rect class="brand-front" x="14" y="17" width="30" height="21" rx="4" />
+              <path class="brand-stand" d="M23 43h12" />
+            </svg>
+            <div class="brand-text">
+              <h1>Viewer for spacedesk</h1>
+              <span class="unofficial">Unofficial</span>
+            </div>
+          </header>
+
+          <form id="connect-form" class="connect-form" novalidate>
+            <label for="host">Primary PC address</label>
+            <input
+              id="host"
+              class="text-input"
+              type="text"
+              placeholder="192.168.1.10"
+              autocomplete="off"
+              autocapitalize="none"
+              spellcheck="false"
+              aria-describedby="host-error"
+              data-testid="host-input"
+            />
+            <p id="host-error" class="error" role="alert"></p>
+            <button class="button button-primary" type="submit" data-testid="connect-button">
+              Connect
+            </button>
+          </form>
+        </div>
+
+        <section
+          id="settings"
+          class="settings"
+          aria-labelledby="settings-title"
+          data-testid="settings"
+        >
+          <h2 id="settings-title">Settings</h2>
+          <p id="settings-error" class="error" role="alert"></p>
+
+          <div class="settings-group">
+            <fieldset class="setting" data-testid="setting-resolutionMode">
+              <legend>Resolution</legend>
+              <div class="segments">
+                <label class="segment">
+                  <input type="radio" name="resolutionMode" value="display" />
+                  <span>This display</span>
+                </label>
+                <label class="segment">
+                  <input type="radio" name="resolutionMode" value="custom" />
+                  <span>Custom</span>
+                </label>
+              </div>
+            </fieldset>
+            <fieldset id="custom-size" class="setting" aria-labelledby="custom-size-label">
+              <div class="setting-text">
+                <span id="custom-size-label">Custom size</span>
+                <small id="custom-size-limits"></small>
+              </div>
+              <div class="size-inputs">
+                <input
+                  id="custom-width"
+                  class="text-input number-input"
+                  type="number"
+                  aria-label="Width in pixels"
+                  aria-describedby="custom-size-limits"
+                  data-testid="setting-customWidth"
+                />
+                <span aria-hidden="true">×</span>
+                <input
+                  id="custom-height"
+                  class="text-input number-input"
+                  type="number"
+                  aria-label="Height in pixels"
+                  aria-describedby="custom-size-limits"
+                  data-testid="setting-customHeight"
+                />
+              </div>
+            </fieldset>
+            <div class="setting">
+              <label for="quality">Image quality</label>
+              <div class="slider">
+                <input id="quality" class="range" type="range" data-testid="setting-quality" />
+                <output id="quality-value" for="quality"></output>
+              </div>
+            </div>
+            <fieldset class="setting" data-testid="setting-frameRate">
+              <legend>Frame rate</legend>
+              <div class="segments">
+                <label class="segment">
+                  <input type="radio" name="frameRate" value="30" />
+                  <span>30 fps</span>
+                </label>
+                <label class="segment">
+                  <input type="radio" name="frameRate" value="60" />
+                  <span>60 fps</span>
+                </label>
+              </div>
+            </fieldset>
+          </div>
+
+          <div class="settings-group">
+            <div class="setting-with-note">
+              <label class="setting">
+                <span>Send mouse, keyboard and touch input</span>
+                <input
+                  id="input-enabled"
+                  class="switch"
+                  type="checkbox"
+                  aria-describedby="keyboard-note"
+                  data-testid="setting-inputEnabled"
+                />
+              </label>
+              <p id="keyboard-note" class="note">
+                spacedesk driver 2.1.28 and later ignore the keyboard on unencrypted connections, the
+                only kind this viewer supports.
+              </p>
+            </div>
+            <div class="setting-with-note">
+              <fieldset id="touch-mode" class="setting" aria-describedby="touch-note" data-testid="setting-touchMode">
+                <legend>Touch mode</legend>
+                <div class="segments">
+                  <label class="segment">
+                    <input type="radio" name="touchMode" value="touchscreen" />
+                    <span>Touchscreen</span>
+                  </label>
+                  <label class="segment">
+                    <input type="radio" name="touchMode" value="touchpad" />
+                    <span>Touchpad</span>
+                  </label>
+                </div>
+              </fieldset>
+              <p id="touch-note" class="note">
+                spacedesk driver 2.1.34 and later ignore Touchscreen. Touchpad works with every driver
+                tested.
+              </p>
+            </div>
+          </div>
+
+          <div class="settings-group">
+            <label class="setting">
+              <span>Full screen on connect</span>
+              <input
+                id="fullscreen-on-connect"
+                class="switch"
+                type="checkbox"
+                data-testid="setting-fullscreenOnConnect"
+              />
+            </label>
+            <label class="setting">
+              <span>Reconnect automatically</span>
+              <input
+                id="auto-reconnect"
+                class="switch"
+                type="checkbox"
+                data-testid="setting-autoReconnect"
+              />
+            </label>
+            <label class="setting">
+              <span>Keep this computer awake</span>
+              <input
+                id="prevent-sleep"
+                class="switch"
+                type="checkbox"
+                data-testid="setting-preventSleep"
+              />
+            </label>
+          </div>
+        </section>
+
+        <footer class="disclaimer">Not affiliated with datronicsoft.</footer>
+      </div>
+    </main>
+
+    <section
+      id="status-overlay"
+      class="status-overlay"
+      aria-label="Connection status"
+      tabindex="-1"
+    >
+      <div class="status-card">
+        <div id="status-spinner" class="spinner" hidden></div>
+        <div class="status-text" role="status" data-testid="status">
+          <p id="status-title" class="status-title"></p>
+          <p id="status-detail" class="status-detail"></p>
+        </div>
+        <div id="pending-actions" class="status-actions" hidden>
+          <button id="cancel-button" class="button" type="button" data-testid="cancel-button">
+            Cancel
+          </button>
+        </div>
+        <div id="failed-actions" class="status-actions" hidden>
+          <button id="back-button" class="button" type="button" data-testid="back-button">
+            Back
+          </button>
+          <button
+            id="retry-button"
+            class="button button-primary"
+            type="button"
+            data-testid="retry-button"
+          >
+            Try again
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <section id="session" class="session" aria-label="Remote screen" hidden>
+      <div id="picture" class="picture">
+        <canvas id="screen-canvas" data-testid="screen-canvas"></canvas>
+        <canvas id="remote-cursor" aria-hidden="true" hidden></canvas>
+      </div>
+
+      <div class="screen-message" role="status">
+        <p id="screen-message" hidden></p>
+      </div>
+      <div class="capture-hint" role="status">
+        <p id="capture-hint" hidden></p>
+      </div>
+
+      <button
+        id="toolbar-handle"
+        class="toolbar-handle"
+        type="button"
+        aria-label="Show the toolbar"
+        data-testid="toolbar-handle"
+      ></button>
+      <div
+        id="toolbar"
+        class="toolbar"
+        role="toolbar"
+        aria-label="Connection"
+        data-testid="toolbar"
+      >
+        <span id="session-host" class="toolbar-host"></span>
+        <button
+          id="fullscreen-button"
+          class="toolbar-button toolbar-icon-button"
+          type="button"
+          aria-label="Enter full screen"
+          title="Enter full screen"
+          data-testid="fullscreen-button"
+        >
+          <svg class="icon icon-enter" viewBox="0 0 20 20" aria-hidden="true">
+            <path d="M3.5 7.5v-4h4M12.5 3.5h4v4M16.5 12.5v4h-4M7.5 16.5h-4v-4" />
+          </svg>
+          <svg class="icon icon-exit" viewBox="0 0 20 20" aria-hidden="true">
+            <path d="M7.5 3.5v4h-4M16.5 7.5h-4v-4M12.5 16.5v-4h4M3.5 12.5h4v4" />
+          </svg>
+        </button>
+        <button
+          id="control-button"
+          class="toolbar-button"
+          type="button"
+          title="Send the mouse and keyboard to the primary PC"
+          data-testid="control-button"
+        >
+          Control
+        </button>
+        <button
+          id="disconnect-button"
+          class="toolbar-button toolbar-button-danger"
+          type="button"
+          data-testid="disconnect-button"
+        >
+          Disconnect
+        </button>
+      </div>
+    </section>
+  </body>
+</html>
