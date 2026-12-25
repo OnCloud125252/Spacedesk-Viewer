@@ -108,10 +108,19 @@ function percentile(values: number[], share: number): number {
 }
 
 /** The app slows down on purpose when nobody can see it, so such a run measures nothing. */
-async function requireVisibleWindow(app: RunningApp): Promise<void> {
-  if (await app.ask<boolean>('canBeSeen')) return;
-  await app.quit();
-  throw new Error('The window cannot be seen: unlock the screen, wake it up, and run again');
+async function requireVisibleWindow(app: RunningApp, patience = 0): Promise<void> {
+  const deadline = Date.now() + patience;
+  while (!(await app.ask<boolean>('canBeSeen'))) {
+    if (Date.now() < deadline) {
+      await delay(100);
+      continue;
+    }
+    const { marks } = await app.ask<Sample>('sample');
+    await app.quit();
+    throw new Error(
+      `The window cannot be seen: unlock the screen, wake it up, and run again. ${JSON.stringify(marks)}`,
+    );
+  }
 }
 
 async function measureCpu(
@@ -147,8 +156,9 @@ async function runOnce(checkout: string): Promise<{ result: Result; details: unk
   await driver.start();
   const app = new RunningApp(checkout);
   await app.loaded;
+  // A cold start on a slow machine can take several seconds.
+  await requireVisibleWindow(app, 20_000);
   await delay(3000);
-  await requireVisibleWindow(app);
 
   const start = await app.ask<Sample>('sample');
   result['startup: window shown (ms)'] = start.marks.shown ?? 0;
