@@ -8,7 +8,9 @@
   "main": "out/main/index.js",
   "license": "MIT",
   "author": "OnCloud125252",
+  "homepage": "https://github.com/OnCloud125252/Spacedesk-Viewer",
   "repository": "github:OnCloud125252/Spacedesk-Viewer",
+  "packageManager": "pnpm@12.18.0",
   "engines": {
     "node": ">=22.12.0"
   },
@@ -22,13 +24,16 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "benchmark": "electron-vite build && node benchmarks/run.ts run",
-    "test:e2e": "electron-vite build && playwright test"
+    "package": "electron-vite build && electron-builder --publish never",
+    "test:e2e": "electron-vite build && playwright test",
+    "test:packaged": "playwright test --config tests/packaged/playwright.config.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.12",
     "@playwright/test": "^1.66.1",
     "@types/node": "^26.6.12",
     "electron": "^45.8.2",
+    "electron-builder": "26.18.0",
     "electron-vite": "^6.0.0",
     "typescript": "^7.1.2",
     "vite": "^8.4.5",

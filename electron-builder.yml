@@ -1,0 +1,47 @@
+appId: io.github.oncloud125252.spacedesk-viewer
+copyright: Copyright © 2022-2026 OnCloud125252
+artifactName: ${name}-${version}-${os}-${arch}.${ext}
+# There is no automatic update, so the update files would have no reader.
+publish: null
+# There are no native modules.
+npmRebuild: false
+directories:
+  output: dist
+files:
+  - out/**
+  - package.json
+electronLanguages: [en, en-US]
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+toolsets:
+  # The older runtime needs libfuse2, which Ubuntu 24.04 does not install.
+  appimage: 1.0.3
+win:
+  icon: build/icon.png
+  target: nsis
+nsis:
+  differentialPackage: false
+mac:
+  icon: build/icon-mac.png
+  category: public.app-category.utilities
+  target: dmg
+  # An ad hoc signature, because Apple silicon refuses to start an app without any signature.
+  identity: "-"
+  hardenedRuntime: false
+  extendInfo:
+    NSLocalNetworkUsageDescription: The viewer connects to your Windows PC on the local network.
+dmg:
+  writeUpdateInfo: false
+linux:
+  icon: build/icons
+  executableName: spacedesk-viewer
+  category: Utility
+  maintainer: OnCloud125252 <OnCloud125252@users.noreply.github.com>
+  synopsis: Unofficial viewer for the spacedesk Windows driver
+  target: [AppImage, deb, rpm]
+deb:
+  packageCategory: utils
