@@ -330,6 +330,8 @@ describe('flow control', () => {
     await flush(session, driver);
     driver.dropConnections();
     await waitFor(() => expect(tiles).toHaveLength(8));
+    // The session acknowledges an identical next frame on its own, which would change the count.
+    driver.silent = true;
 
     acknowledgeTiles(session, 2 + 3);
     await flush(session, driver);
