@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
-import { app, BrowserWindow, powerMonitor, screen } from 'electron';
+import { app, BrowserWindow, screen } from 'electron';
 
 const { BENCHMARK_CHECKOUT: checkout, BENCHMARK_SPAWN_TIME: spawnTime } = process.env;
 const run = promisify(execFile);
@@ -22,7 +22,15 @@ BrowserWindow.prototype.show = function show() {
   showInactive.call(this);
   marks.shown ??= since();
 };
+// macOS also emits `hide` for a covered window and a locked screen, but isVisible() stays true.
+let isShown = false;
 app.on('browser-window-created', (_event, window) => {
+  window.on('show', () => {
+    isShown = true;
+  });
+  window.on('hide', () => {
+    isShown = false;
+  });
   window.webContents.once('did-finish-load', () => {
     marks.loaded ??= since();
     process.send?.({ type: 'loaded' });
@@ -77,7 +85,7 @@ process.on('message', async ({ id, command, argument }) => {
          document.querySelector('#connect-form').requestSubmit();`,
       ),
     evaluate: () => window.webContents.executeJavaScript(argument),
-    canBeSeen: async () => window.isVisible() && powerMonitor.getSystemIdleState(1) !== 'locked',
+    canBeSeen: async () => isShown,
     hide: async () => window.hide(),
     restore: async () => window.showInactive(),
     quit: async () => app.quit(),
