@@ -73,6 +73,7 @@ jobs:
             xvfb-run -s '-screen 0 1920x1080x24' sh -c 'openbox & sleep 2; pnpm test:packaged'
       - name: Install and test on Windows
         if: runner.os == 'Windows'
+        shell: pwsh
         run: |
           Start-Process (Get-Item dist/*.exe).FullName -ArgumentList '/S' -Wait
           $env:VIEWER_EXECUTABLE = (Get-Item "$env:LOCALAPPDATA/Programs/*/Viewer for spacedesk (Unofficial).exe").FullName
