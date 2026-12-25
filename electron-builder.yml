@@ -24,6 +24,9 @@ win:
   icon: build/icon.png
   target: nsis
 nsis:
+  # The identity of version 1.0.0, which uses the same folder. With another one, both versions would
+  # stay installed, and the uninstaller of the old version would delete the new one.
+  guid: 56135222-a477-5677-a375-03fe59b59779
   differentialPackage: false
 mac:
   icon: build/icon-mac.png
