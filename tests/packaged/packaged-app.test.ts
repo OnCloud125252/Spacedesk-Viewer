@@ -26,6 +26,7 @@ test.beforeEach(async () => {
 
 test.afterEach(async () => {
   await browser?.close();
+  browser = undefined;
   if (application.exitCode === null && application.kill()) await once(application, 'exit');
   await driver.stop();
 });

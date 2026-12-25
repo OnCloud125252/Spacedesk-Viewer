@@ -45,6 +45,7 @@ class RunningApp {
   readonly #child: ChildProcess;
   readonly #answers = new Map<number, (value: unknown) => void>();
   readonly loaded: Promise<void>;
+  readonly #stopped: Promise<never>;
   #lastId = 0;
 
   /** `target` is a checkout, or `checkout#--switch;--switch` to compare command-line switches. */
@@ -72,24 +73,31 @@ class RunningApp {
         stdio: ['ignore', 'ignore', process.env.BENCHMARK_DEBUG ? 'inherit' : 'ignore', 'ipc'],
       },
     );
-    this.loaded = new Promise((done, fail) => {
+    this.#stopped = new Promise((_done, fail) => {
       this.#child.once('error', fail);
       this.#child.once('exit', (code) =>
         fail(new Error(`The app of ${checkout} stopped with exit code ${code}`)),
       );
+    });
+    // The normal end of a run also stops the app, when nobody waits for an answer.
+    this.#stopped.catch(() => undefined);
+    const loaded = new Promise<void>((done) => {
       this.#child.on('message', (message: { type: string; id: number; value: unknown }) => {
         if (message.type === 'loaded') done();
         else this.#answers.get(message.id)?.(message.value);
       });
     });
+    this.loaded = Promise.race([loaded, this.#stopped]);
+    this.loaded.catch(() => undefined);
   }
 
   ask<Value>(command: string, argument?: string): Promise<Value> {
     const id = ++this.#lastId;
-    return new Promise((done) => {
+    const answer = new Promise<Value>((done) => {
       this.#answers.set(id, done as (value: unknown) => void);
       this.#child.send({ id, command, argument });
     });
+    return Promise.race([answer, this.#stopped]);
   }
 
   async quit(): Promise<void> {
